@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"slices"
 	"strings"
@@ -153,6 +154,9 @@ type Event struct {
 // Every operation either applies completely or leaves the Session unchanged.
 // Objects returned by Session methods are copies: changing them changes
 // nothing inside the Session.
+//
+// Session is not safe for concurrent use. Callers must synchronize access when
+// operations can overlap.
 type Session struct {
 	name   string
 	closed bool
@@ -458,7 +462,7 @@ func (s *Session) SetSceneAudio(id SceneID, track TrackID, volume float64, muted
 	if t.Kind != MediaAudio {
 		return Scene{}, fmt.Errorf("set scene audio %s track %s: %w", id, track, ErrMediaKind)
 	}
-	if volume < 0 || volume > 1 {
+	if math.IsNaN(volume) || math.IsInf(volume, 0) || volume < 0 || volume > 1 {
 		return Scene{}, fmt.Errorf("set scene audio %s track %s: %w", id, track, ErrInvalid)
 	}
 	level := AudioLevel{Track: track, Volume: volume, Muted: muted}
@@ -766,6 +770,10 @@ func removeByID[T any](items []T, match func(T) bool) []T {
 			kept = append(kept, item)
 		}
 	}
+	var zero T
+	for i := len(kept); i < len(items); i++ {
+		items[i] = zero
+	}
 	return kept
 }
 
@@ -786,16 +794,17 @@ func cleanURI(uri string) (string, error) {
 	if clean == "" {
 		return "", ErrEmptyURI
 	}
-	if strings.Contains(clean, "://") {
+	schemeRelative := strings.HasPrefix(clean, "//")
+	if strings.Contains(clean, "://") || schemeRelative {
 		parsed, err := url.Parse(clean)
 		if err != nil {
 			return "", fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
-		if parsed.Scheme == "" {
-			return "", fmt.Errorf("%w: missing scheme", ErrInvalid)
-		}
 		if parsed.User != nil {
 			return "", ErrCredentialsInURI
+		}
+		if parsed.Scheme == "" && !schemeRelative {
+			return "", fmt.Errorf("%w: missing scheme", ErrInvalid)
 		}
 	}
 	return clean, nil

@@ -102,7 +102,9 @@ func TestProxyPinningAndHTTPForwardProxyRejected(t *testing.T) {
 		}))
 		defer origin.Close()
 		target := make(chan string, 1)
+		proxyFinished := make(chan struct{})
 		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer close(proxyFinished)
 			if r.Method != http.MethodConnect {
 				t.Errorf("proxy received %s, want CONNECT", r.Method)
 				http.Error(w, "CONNECT required", http.StatusBadRequest)
@@ -151,10 +153,17 @@ func TestProxyPinningAndHTTPForwardProxyRejected(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
 		body, err := io.ReadAll(resp.Body)
 		if err != nil || string(body) != "#EXTM3U" {
 			t.Fatalf("proxied response = %q, %v", body, err)
+		}
+		if err := resp.Body.Close(); err != nil {
+			t.Fatalf("close proxied response: %v", err)
+		}
+		select {
+		case <-proxyFinished:
+		case <-time.After(2 * time.Second):
+			t.Fatal("proxied connection remained open after the response body closed")
 		}
 		if got := <-target; got != "9.9.9.9:8443" {
 			t.Errorf("CONNECT authority = %q", got)
@@ -280,6 +289,43 @@ func TestCheckRedirectAndLocalHostEdgeCases(t *testing.T) {
 		if PublicIP(netip.MustParseAddr(address)) {
 			t.Errorf("zoned address %s was classified as public", address)
 		}
+	}
+}
+
+func TestLocalHostIgnoresExternalHTTPProxy(t *testing.T) {
+	var originHits, proxyHits atomic.Int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		originHits.Add(1)
+		fmt.Fprint(w, "#EXTM3U")
+	}))
+	defer origin.Close()
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHits.Add(1)
+		http.Error(w, "external proxy must not receive local media requests", http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	base := http.DefaultTransport.(*http.Transport).Clone()
+	base.Proxy = http.ProxyURL(proxyURL)
+	resolver := func(context.Context, string, string) ([]netip.Addr, error) {
+		return nil, errors.New("local request attempted public address resolution")
+	}
+	client := newMediaTransport(base, resolver, http.ProxyURL(proxyURL)).client(time.Second, true)
+	response, err := client.Get(origin.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != http.StatusOK || string(body) != "#EXTM3U" {
+		t.Fatalf("local response = %d %q, %v", response.StatusCode, body, err)
+	}
+	if originHits.Load() != 1 || proxyHits.Load() != 0 {
+		t.Fatalf("origin hits = %d and proxy hits = %d, want 1 and 0", originHits.Load(), proxyHits.Load())
 	}
 }
 

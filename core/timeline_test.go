@@ -198,6 +198,22 @@ func TestTimeRange(t *testing.T) {
 	}
 }
 
+func TestTimelinePlanDoesNotFabricateZeroOnOverflow(t *testing.T) {
+	line := NewTimeline()
+	track := TrackID("track-edge")
+	if err := line.SetShift(track, time.Second); err != nil {
+		t.Fatalf("set shift: %v", err)
+	}
+
+	plan := line.Plan(time.Duration(math.MaxInt64), track)[0]
+	if plan.Track != track || plan.Alignment != AlignmentUnknown {
+		t.Fatalf("overflow plan = %+v, want the requested track marked unaligned", plan)
+	}
+	if plan.Target != 0 || plan.Delay != 0 {
+		t.Fatalf("overflow plan carries a guessed time or delay: %+v", plan)
+	}
+}
+
 // TestPlayheadPauseResume checks that the shared clock advances only while
 // playing and that pause and resume affect every track at once by moving no
 // target on its own.

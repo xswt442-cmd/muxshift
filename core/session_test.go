@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -494,6 +495,18 @@ func TestInvalidOperationsLeaveStateUnchanged(t *testing.T) {
 			_, err := s.SetSceneAudio(scene.ID, commentaryAudio.ID, -0.1, false)
 			return err
 		}, ErrInvalid},
+		{"volume NaN", func() error {
+			_, err := s.SetSceneAudio(scene.ID, commentaryAudio.ID, math.NaN(), false)
+			return err
+		}, ErrInvalid},
+		{"volume positive infinity", func() error {
+			_, err := s.SetSceneAudio(scene.ID, commentaryAudio.ID, math.Inf(1), false)
+			return err
+		}, ErrInvalid},
+		{"volume negative infinity", func() error {
+			_, err := s.SetSceneAudio(scene.ID, commentaryAudio.ID, math.Inf(-1), false)
+			return err
+		}, ErrInvalid},
 		{"scene audio on unknown scene", func() error {
 			_, err := s.SetSceneAudio("scene-404", cameraAudio.ID, 1, false)
 			return err
@@ -625,6 +638,7 @@ func TestSourceURIChecks(t *testing.T) {
 		{"", ErrEmptyURI},
 		{"   ", ErrEmptyURI},
 		{"https://user:secret@example.test/stream.m3u8", ErrCredentialsInURI},
+		{"//user:secret@example.test/stream.m3u8", ErrCredentialsInURI},
 		{"http://example.test/stream.m3u8", nil},
 		{"https://example.test/stream.m3u8", nil},
 		{"file:///media/sample.mp4", nil},
@@ -644,6 +658,21 @@ func TestSourceURIChecks(t *testing.T) {
 	}
 	if sources := s.Sources(); len(sources) != 4 {
 		t.Fatalf("sources = %d, want 4", len(sources))
+	}
+}
+
+func TestRemoveByIDClearsReleasedTailSlots(t *testing.T) {
+	first := new(int)
+	removed := new(int)
+	third := new(int)
+	items := []*int{first, removed, third}
+
+	kept := removeByID(items, func(item *int) bool { return item == removed })
+	if len(kept) != 2 || kept[0] != first || kept[1] != third {
+		t.Fatalf("kept = %v, want the remaining pointers in order", kept)
+	}
+	if items[2] != nil {
+		t.Fatalf("released tail slot = %p, want nil", items[2])
 	}
 }
 

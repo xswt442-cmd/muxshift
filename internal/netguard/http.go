@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -133,6 +134,7 @@ func validatePublicAddresses(addrs []netip.Addr) error {
 type mediaTransport struct {
 	base   *http.Transport
 	direct *http.Transport
+	local  *http.Transport
 	lookup func(context.Context, string, string) ([]netip.Addr, error)
 	proxy  func(*http.Request) (*url.URL, error)
 }
@@ -145,9 +147,10 @@ var defaultTransport = func() *mediaTransport {
 }()
 
 func newMediaTransport(base *http.Transport, lookup func(context.Context, string, string) ([]netip.Addr, error), proxy func(*http.Request) (*url.URL, error)) *mediaTransport {
-	t := &mediaTransport{base: base, direct: base.Clone(), lookup: lookup, proxy: proxy}
+	t := &mediaTransport{base: base, direct: base.Clone(), local: base.Clone(), lookup: lookup, proxy: proxy}
 	t.direct.Proxy = nil
 	t.direct.DialContext = t.dialPublic
+	t.local.Proxy = nil
 	return t
 }
 
@@ -188,7 +191,7 @@ func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if !t.allowLocal {
 			return nil, ErrDestination
 		}
-		resp, err := t.base.RoundTrip(req)
+		resp, err := t.local.RoundTrip(req)
 		return resp, networkError(err, "could not read the local media address")
 	}
 	proxy, err := t.proxy(req)
@@ -262,14 +265,30 @@ func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		response, requestErr := transport.RoundTrip(pinned)
 		if response != nil {
 			response.Request = req
+			response.Body = closeIdleBody{ReadCloser: response.Body, onClose: transport.CloseIdleConnections}
+			if requestErr != nil {
+				transport.CloseIdleConnections()
+			}
 			return response, networkError(requestErr, "the media proxy request failed")
 		}
+		transport.CloseIdleConnections()
 		err = requestErr
 		if req.Context().Err() != nil {
 			break
 		}
 	}
 	return nil, networkError(err, "could not connect through the media proxy")
+}
+
+type closeIdleBody struct {
+	io.ReadCloser
+	onClose func()
+}
+
+func (b closeIdleBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.onClose()
+	return err
 }
 
 func pinRequest(req *http.Request, ip netip.Addr, port string) *http.Request {

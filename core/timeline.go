@@ -54,6 +54,9 @@ type Shift struct {
 // A track without a Shift is not aligned. Setting a Shift replaces the
 // previous one, so applying the same calibration twice does not accumulate:
 // the mapping depends only on the offset currently stored.
+//
+// Timeline is not safe for concurrent use. Callers must synchronize access when
+// operations can overlap.
 type Timeline struct {
 	shifts map[TrackID]time.Duration
 }
@@ -175,20 +178,22 @@ type TrackPlan struct {
 
 // Plan reports what each track should present at a shared event time, in the
 // order the tracks were given. A track without a shift is reported as not
-// aligned rather than placed at a guessed time.
+// aligned rather than placed at a guessed time. A mapping whose sum overflows
+// time.Duration is also reported as not aligned.
 func (t *Timeline) Plan(event time.Duration, tracks ...TrackID) []TrackPlan {
 	out := make([]TrackPlan, len(tracks))
 	for i, track := range tracks {
 		out[i].Track = track
 		offset, ok := t.shifts[track]
 		if !ok {
-			out[i].Alignment = AlignmentUnknown
+			continue
+		}
+		media, err := addDuration(event, offset)
+		if err != nil {
 			continue
 		}
 		out[i].Alignment = AlignmentKnown
-		if media, err := addDuration(event, offset); err == nil {
-			out[i].Target = media
-		}
+		out[i].Target = media
 		if offset > 0 {
 			out[i].Delay = offset
 		}
@@ -205,6 +210,9 @@ func (t *Timeline) Plan(event time.Duration, tracks ...TrackID) []TrackPlan {
 // moves it and keeps the paused or playing state. A seek or an advance never
 // changes a track's shift, so repeated seeks and calibrations do not
 // accumulate offset.
+//
+// Playhead is not safe for concurrent use. Callers must synchronize access when
+// operations can overlap.
 type Playhead struct {
 	event   time.Duration
 	playing bool

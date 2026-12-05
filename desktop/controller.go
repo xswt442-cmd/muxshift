@@ -107,7 +107,7 @@ func (r commandResult) String() string {
 // because a removal renumbers the list under the window's feet.
 func (a *appState) itemBySource(id core.SourceID) (*item, int, error) {
 	if id == "" {
-		return nil, -1, fmt.Errorf("%w: no source was selected", UnknownSourceError)
+		return nil, -1, fmt.Errorf("%w: %s", UnknownSourceError, a.tr("no source was selected", "未选择来源"))
 	}
 	for index, it := range a.items {
 		if itemKey(it) == id ||
@@ -134,6 +134,12 @@ func commandChangesSession(kind commandKind) bool {
 func (a *appState) runCommand(cmd command) commandResult {
 	result := commandResult{Command: cmd, At: time.Now()}
 	finish := func(err error, message string) commandResult {
+		switch {
+		case errors.Is(err, errPlayerClosing):
+			err = errors.New(a.tr("the previous player is still closing", "上一个播放器仍在关闭"))
+		case errors.Is(err, errPlayerReplaying):
+			err = errors.New(a.tr("the source is replaying or preparing a replay", "此来源正在回放或正在准备回放"))
+		}
 		result.Err = safeOpenError(err)
 		result.Message = message
 		a.lastCommand = result
@@ -154,17 +160,23 @@ func (a *appState) runCommand(cmd command) commandResult {
 			return finish(err, "")
 		}
 		if len(plan.items) == 0 {
-			return finish(errors.New("the current stage has no players to control"), "no players on the current stage")
+			return finish(
+				errors.New(a.tr("the current stage has no players to control", "当前舞台没有可控制的播放器")),
+				a.tr("no players on the current stage", "当前舞台没有播放器"),
+			)
 		}
 		play := cmd.Kind == commandPlay
 		problems := a.applyTransportPlan(plan, play)
 		if len(problems) > 0 {
-			return finish(errors.New(problems[0]), fmt.Sprintf("%d stage or sync-group player(s) did not accept it", len(problems)))
+			return finish(
+				errors.New(problems[0]),
+				fmt.Sprintf(a.tr("%d stage or sync-group player(s) did not accept it", "%d 个舞台或同步组播放器未接受操作"), len(problems)),
+			)
 		}
 		if plan.syncGroup {
-			return finish(nil, "stage players and the intersecting sync group accepted it")
+			return finish(nil, a.tr("stage players and the intersecting sync group accepted it", "舞台播放器和相交的同步组已接受操作"))
 		}
-		return finish(nil, "stage players accepted it")
+		return finish(nil, a.tr("stage players accepted it", "舞台播放器已接受操作"))
 
 	case commandReload:
 		it, _, err := a.itemBySource(cmd.Source)
@@ -178,11 +190,14 @@ func (a *appState) runCommand(cmd command) commandResult {
 			return finish(errPlayerReplaying, "")
 		}
 		if it.player == nil {
-			return finish(fmt.Errorf("%s has no player to reopen", a.name(it)), "")
+			return finish(fmt.Errorf(a.tr("%s has no player to reopen", "%s 没有可重新打开的播放器"), a.name(it)), "")
 		}
 		result.Generation = it.generation
 		a.reopenPlayer(it)
-		return finish(nil, "asked for a new player; the old one stays until the new one has a picture")
+		return finish(nil, a.tr(
+			"asked for a new player; the old one stays until the new one has a picture",
+			"已请求新的播放器；新播放器出画前会继续保留旧的",
+		))
 
 	case commandShow, commandHear, commandAllow, commandVolume, commandNudge, commandMute, commandSolo, commandSourcePause, commandSourcePlay, commandPrimary:
 		it, index, err := a.itemBySource(cmd.Source)
@@ -190,7 +205,10 @@ func (a *appState) runCommand(cmd command) commandResult {
 			return finish(err, "")
 		}
 		if !a.isStageMember(it) {
-			return finish(errors.New("link this source to the current stage from the shared catalog first"), "")
+			return finish(errors.New(a.tr(
+				"link this source to the current stage from the shared catalog first",
+				"请先从共享目录把这个来源接入当前舞台",
+			)), "")
 		}
 		result.Generation = it.generation
 		switch cmd.Kind {
@@ -198,11 +216,14 @@ func (a *appState) runCommand(cmd command) commandResult {
 			err = a.showVideo(index)
 		case commandSourcePause, commandSourcePlay:
 			if a.sourceInExplicitGroup(it) {
-				return finish(errors.New("this source belongs to a sync group; use the group transport"), "")
+				return finish(errors.New(a.tr(
+					"this source belongs to a sync group; use the group transport",
+					"此来源属于同步组；请使用组传输控制",
+				)), "")
 			}
 			player := it.outputPlayer()
 			if player == nil {
-				return finish(errors.New("this source has no player"), "")
+				return finish(errors.New(a.tr("this source has no player", "此来源没有播放器")), "")
 			}
 			if cmd.Kind == commandSourcePause {
 				player.Pause()
@@ -215,7 +236,7 @@ func (a *appState) runCommand(cmd command) commandResult {
 			err = player.Err()
 		case commandPrimary:
 			if it.source.ID == "" || it.player == nil || !it.shown {
-				return finish(errors.New("show this source before making it primary"), "")
+				return finish(errors.New(a.tr("show this source before making it primary", "先显示此来源，再设为主画面")), "")
 			}
 			a.setPrimary(it.source.ID)
 		case commandHear:
@@ -252,10 +273,13 @@ func (a *appState) runCommand(cmd command) commandResult {
 	case commandAdd:
 		uri := strings.TrimSpace(cmd.URI)
 		if uri == "" {
-			return finish(errors.New("nothing to import: type an address or a file path first"), "")
+			return finish(errors.New(a.tr(
+				"nothing to import: type an address or a file path first",
+				"没有可导入的内容：请先填写地址或文件路径",
+			)), "")
 		}
 		if a.importing != "" {
-			return finish(fmt.Errorf("%s is still being read", shortURI(a.importing)), "")
+			return finish(fmt.Errorf(a.tr("%s is still being read", "%s 仍在读取"), shortURI(a.importing)), "")
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		a.importToken++
@@ -268,11 +292,14 @@ func (a *appState) runCommand(cmd command) commandResult {
 		a.importDone = make(chan struct{})
 		go a.tickImport(a.importDone)
 		go a.importSource(ctx, uri, token)
-		return finish(nil, fmt.Sprintf("reading %s in the background; Cancel stops it", shortURI(uri)))
+		return finish(nil, fmt.Sprintf(
+			a.tr("reading %s in the background; Cancel stops it", "正在后台读取 %s；点“取消”可停止"),
+			shortURI(uri),
+		))
 
 	case commandCancelImport:
 		if a.importing == "" {
-			return finish(errors.New("nothing is being read right now"), "")
+			return finish(errors.New(a.tr("nothing is being read right now", "当前没有正在读取的内容")), "")
 		}
 		uri := a.importing
 		a.importToken++
@@ -282,7 +309,7 @@ func (a *appState) runCommand(cmd command) commandResult {
 		a.importScene = ""
 		a.clearUnavailableRetry()
 		a.importText = ""
-		result.Message = fmt.Sprintf("cancelled reading %s; nothing was added", shortURI(uri))
+		result.Message = fmt.Sprintf(a.tr("cancelled reading %s; nothing was added", "已取消读取 %s；没有添加内容"), shortURI(uri))
 		a.lastCommand = result
 		a.report(result)
 		a.lastErr = nil
@@ -290,7 +317,7 @@ func (a *appState) runCommand(cmd command) commandResult {
 
 	case commandCancelRestore:
 		if a.startupRestoreCancel == nil {
-			return finish(errors.New("no saved-source restore is running"), "")
+			return finish(errors.New(a.tr("no saved-source restore is running", "当前没有正在恢复的已保存来源")), "")
 		}
 		a.startupRestoreCancel()
 		a.startupRestoreCancel = nil
@@ -300,7 +327,7 @@ func (a *appState) runCommand(cmd command) commandResult {
 			}
 			it.restoring = false
 		}
-		result.Message = "cancelled saved-source recovery; saved bindings are unchanged"
+		result.Message = a.tr("cancelled saved-source recovery; saved bindings are unchanged", "已取消恢复已保存来源；保存的来源绑定未改变")
 		a.invalidate()
 		return finish(nil, result.Message)
 
@@ -317,7 +344,7 @@ func (a *appState) runCommand(cmd command) commandResult {
 		if a.selected == cmd.Source || a.selected == itemKey(it) {
 			a.setSelectedSource("")
 		}
-		return finish(nil, fmt.Sprintf("removed %s; %d source(s) left", name, len(a.items)))
+		return finish(nil, fmt.Sprintf(a.tr("removed %s; %d source(s) left", "已移除 %s；还剩 %d 个来源"), name, len(a.items)))
 
 	case commandRetry:
 		it, _, err := a.itemBySource(cmd.Source)
@@ -332,7 +359,10 @@ func (a *appState) runCommand(cmd command) commandResult {
 		}
 		result.Generation = it.generation
 		if it.openErr == nil && it.player != nil {
-			return finish(fmt.Errorf("%s has not failed, there is nothing to retry", a.name(it)), "")
+			return finish(fmt.Errorf(
+				a.tr("%s has not failed, there is nothing to retry", "%s 没有失败，无需重试"),
+				a.name(it),
+			), "")
 		}
 		uri := strings.TrimSpace(cmd.URI)
 		if uri != "" {
@@ -345,25 +375,28 @@ func (a *appState) runCommand(cmd command) commandResult {
 		}
 		if uri != "" {
 			if err := a.retryUnavailableSource(it, uri); err != nil {
-				return finish(err, "the source could not be reopened")
+				return finish(err, a.tr("the source could not be reopened", "无法重新打开此来源"))
 			}
-			return finish(nil, "retrying "+shortURI(uri)+" in the background")
+			return finish(nil, fmt.Sprintf(a.tr("retrying %s in the background", "正在后台重试 %s"), shortURI(uri)))
 		}
 		if it.source.ID == "" {
-			return finish(fmt.Errorf("%s needs a new address before it can be reopened", a.name(it)), "")
+			return finish(fmt.Errorf(
+				a.tr("%s needs a new address before it can be reopened", "%s 需要新地址才能重新打开"),
+				a.name(it),
+			), "")
 		}
 		it.openErr = nil
 		a.reopenPlayer(it)
 		if it.openErr != nil {
-			return finish(it.openErr, "the retry opened no player")
+			return finish(it.openErr, a.tr("the retry opened no player", "重试后没有打开播放器"))
 		}
 		if it.handover == nil && it.player != nil && (a.window != nil || a.onMain != nil) {
 			go a.watchFirstOpen(it, it.generation, true)
 		}
-		return finish(nil, "opened a new player for "+a.name(it))
+		return finish(nil, fmt.Sprintf(a.tr("opened a new player for %s", "已为 %s 打开新播放器"), a.name(it)))
 
 	default:
-		return finish(fmt.Errorf("unknown command %q", cmd.Kind), "")
+		return finish(fmt.Errorf(a.tr("unknown command %q", "未知命令 %q"), cmd.Kind), "")
 	}
 }
 
@@ -384,8 +417,16 @@ func (a *appState) shortcutCommand(kind commandKind) {
 	log.Printf("focus: shortcut %s fired (typing %v, workspace %s)", kind, a.keysTyping, a.workspace.title())
 	it, _, ok := a.selectedSource()
 	if !ok {
-		a.lastErr = errors.New("no source is selected: click a row in Sources, then press the key again")
-		result := commandResult{Command: command{Kind: kind}, At: time.Now(), Err: a.lastErr, Message: "nothing selected"}
+		a.lastErr = errors.New(a.tr(
+			"no source is selected: click a row in Sources, then press the key again",
+			"未选中来源：先在来源列表里点一行，再按快捷键",
+		))
+		result := commandResult{
+			Command: command{Kind: kind},
+			At:      time.Now(),
+			Err:     a.lastErr,
+			Message: a.tr("nothing selected", "未选中内容"),
+		}
 		a.lastCommand = result
 		a.report(result)
 		return
@@ -485,7 +526,7 @@ func (a *appState) snapshot() sessionSnapshot {
 		out.SeekWallClock = a.lastSeek.RequestedAt.Format("15:04:05.000")
 	}
 	if a.lastCommand.Command.Kind == "" {
-		out.LastCommand = "none yet"
+		out.LastCommand = a.tr("none yet", "尚无命令")
 	}
 	return out
 }

@@ -1315,7 +1315,7 @@ func (a *appState) mixerActions(c *ui.Context, it *item, keyPrefix string) {
 	}
 	a.quietIconButton(c, keyPrefix+"-mute-"+string(it.source.ID), icon,
 		a.muteLabel(it), tint, func() {
-			a.runCommand(command{Kind: commandMute, Source: it.source.ID})
+			a.report(a.runCommand(command{Kind: commandMute, Source: it.source.ID}))
 		})
 	soloTint := colorTextDim
 	soloTip := a.tr("Solo", "独听")
@@ -1335,11 +1335,13 @@ func (a *appState) mixerActions(c *ui.Context, it *item, keyPrefix string) {
 	solo = solo.Background(stateFill(solo.Hovered(), solo.Pressed(), false)).TextColor(soloTint)
 	solo.Children(func() { ui.Icon(c, lucide.Headphones()).Size(16, 16) })
 	if solo.Clicked() {
-		a.runCommand(command{Kind: commandSolo, Source: it.source.ID})
+		a.report(a.runCommand(command{Kind: commandSolo, Source: it.source.ID}))
 	}
 	a.quietIconButton(c, keyPrefix+"-route-"+string(it.source.ID), lucide.ListMusic(),
 		a.tr("Use only this source for stage audio", "舞台只保留这路声音"),
-		colorTextDim, func() { a.runCommand(command{Kind: commandHear, Source: it.source.ID}) })
+		colorTextDim, func() {
+			a.report(a.runCommand(command{Kind: commandHear, Source: it.source.ID}))
+		})
 }
 
 func (a *appState) mixerLevel(it *item) float64 {
@@ -1357,7 +1359,7 @@ func (a *appState) mixerLevelControl(c *ui.Context, it *item, keyPrefix string, 
 	ui.Row(c).WidthPercent(100).Gap(spaceSm).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Grow(1)
 		if a.volumeSlider(c, keyPrefix+string(it.source.ID), &level, width) {
-			a.runCommand(command{Kind: commandVolume, Source: it.source.ID, Volume: level})
+			a.report(a.runCommand(command{Kind: commandVolume, Source: it.source.ID, Volume: level}))
 		}
 		a.numericReadout(c, fmt.Sprintf("%.0f%%", level*100), readoutWidth)
 	})
@@ -1453,12 +1455,12 @@ func (a *appState) statusBar(c *ui.Context, width float32) {
 				TextColor(colorWarn).SingleLine()
 			if ui.Button(c.Key("status-cancel"), a.tr("Cancel", "取消")).Height(18).
 				Padding(0, spaceXs).FontSize(textMicro).Clicked() {
-				a.runCommand(command{Kind: commandCancelImport})
+				a.report(a.runCommand(command{Kind: commandCancelImport}))
 			}
 		}
 		if a.startupRestoreCancel != nil && ui.Button(c.Key("restore-cancel"), a.tr("Cancel recovery", "取消恢复")).Height(18).
 			Padding(0, spaceXs).FontSize(textMicro).Clicked() {
-			a.runCommand(command{Kind: commandCancelRestore})
+			a.report(a.runCommand(command{Kind: commandCancelRestore}))
 		}
 	})
 }

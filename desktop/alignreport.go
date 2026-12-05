@@ -77,29 +77,38 @@ func (r alignReport) state() string {
 // lines renders the report as short rows: identity, windows, strength,
 // proposal, and what it is worth now.
 func (r alignReport) lines() []string {
-	first := fmt.Sprintf("%s (%s) compared with %s (%s) · %s vs %s",
-		fmt.Sprintf("source %d", r.Target.Index+1), trackName(r.Target.Track),
-		fmt.Sprintf("source %d", r.Reference.Index+1), trackName(r.Reference.Track),
+	return r.linesFor(nil)
+}
+
+func (r alignReport) linesFor(a *appState) []string {
+	first := fmt.Sprintf(alignText(a, "%s (%s) compared with %s (%s) · %s vs %s", "%s（%s）与 %s（%s）比较 · %s 对照 %s"),
+		fmt.Sprintf(alignText(a, "source %d", "来源 %d"), r.Target.Index+1), trackNameFor(a, r.Target.Track),
+		fmt.Sprintf(alignText(a, "source %d", "来源 %d"), r.Reference.Index+1), trackNameFor(a, r.Reference.Track),
 		shortURI(r.Target.URI), shortURI(r.Reference.URI))
-	windows := fmt.Sprintf("windows %s..%s · %s..%s · matched %s of %s",
+	windows := fmt.Sprintf(alignText(a, "windows %s..%s · %s..%s · matched %s of %s", "窗口 %s..%s · %s..%s · 匹配 %s / %s"),
 		roundMS(r.Target.Start), roundMS(r.Target.Start+r.Target.Length),
 		roundMS(r.Reference.Start), roundMS(r.Reference.Start+r.Reference.Length),
 		roundMS(r.Overlap), roundMS(r.Common))
-	strength := fmt.Sprintf("peak %.3f · next %.3f at %+.3fs · confidence %.3f",
+	strength := fmt.Sprintf(alignText(a, "peak %.3f · next %.3f at %+.3fs · confidence %.3f", "峰值 %.3f · 次高 %.3f（%+.3fs）· 置信度 %.3f"),
 		r.Peak, r.RunnerUp, r.RunnerAt.Seconds(), r.Confidence)
 	lines := []string{first, windows, strength}
 	if !r.Accepted {
-		lines = append(lines, fmt.Sprintf("no suggestion: %s · took %s", r.Reason, r.Elapsed.Round(time.Millisecond)))
+		lines = append(lines, fmt.Sprintf(
+			alignText(a, "no suggestion: %s · took %s", "没有建议：%s · 用时 %s"),
+			r.Reason, r.Elapsed.Round(time.Millisecond),
+		))
 	} else {
-		adjective := "now"
+		adjective := alignText(a, "now", "当前")
 		if r.Expired != "" {
-			adjective = "then"
+			adjective = alignText(a, "then", "当时")
 		}
-		lines = append(lines, fmt.Sprintf("suggested %+.3fs · %s %+.3fs · difference %+.3fs · took %s",
-			r.Suggested.Seconds(), adjective, r.Current.Seconds(), r.Delta.Seconds(), r.Elapsed.Round(time.Millisecond)))
+		lines = append(lines, fmt.Sprintf(
+			alignText(a, "suggested %+.3fs · %s %+.3fs · difference %+.3fs · took %s", "建议 %+.3fs · %s %+.3fs · 差值 %+.3fs · 用时 %s"),
+			r.Suggested.Seconds(), adjective, r.Current.Seconds(), r.Delta.Seconds(), r.Elapsed.Round(time.Millisecond),
+		))
 	}
 	if r.Expired != "" {
-		lines = append(lines, "expired: "+r.Expired)
+		lines = append(lines, alignText(a, "expired: ", "已过期：")+r.Expired)
 	}
 	return lines
 }
@@ -113,17 +122,21 @@ func (r alignReport) lines() []string {
 func (a *appState) alignLines() []string {
 	var out []string
 	if failure := a.lastProbeFail; failure != nil {
-		out = append(out, "the last comparison did not finish: "+
-			windowLabel(failure.Target)+" compared with "+windowLabel(failure.Reference)+": "+failure.Reason)
+		out = append(out, a.tr("the last comparison did not finish: ", "上次比较没有完成：")+
+			windowLabelFor(a, failure.Target)+a.tr(" compared with ", " 与 ")+
+			windowLabelFor(a, failure.Reference)+a.tr(": ", "：")+failure.Reason)
 		if hasProbe(a.lastProbe) {
-			out = append(out, "what it would have replaced (an earlier comparison):")
+			out = append(out, a.tr(
+				"what it would have replaced (an earlier comparison):",
+				"原本会替换的内容（较早的比较）：",
+			))
 		}
 	}
 	if hasProbe(a.lastProbe) {
-		out = append(out, a.reportOf(a.lastProbe).lines()...)
+		out = append(out, a.reportOf(a.lastProbe).linesFor(a)...)
 	}
 	if len(out) == 0 && a.lastProbeErr != "" {
-		out = append(out, "the last comparison did not finish: "+a.lastProbeErr)
+		out = append(out, a.tr("the last comparison did not finish: ", "上次比较没有完成：")+a.lastProbeErr)
 	}
 	return out
 }
@@ -141,24 +154,28 @@ func (a *appState) alignState() string {
 // alignLine is the one-line status summary, kept short enough for the bar.
 func (a *appState) alignLine() string {
 	if failure := a.lastProbeFail; failure != nil {
-		return fmt.Sprintf("alignment probe failed for %s: %s", shortURI(failure.Target.URI), failure.Reason)
+		return fmt.Sprintf(a.tr("alignment probe failed for %s: %s", "对齐探测失败（%s）：%s"),
+			shortURI(failure.Target.URI), failure.Reason)
 	}
 	if !hasProbe(a.lastProbe) {
 		if a.lastProbeErr != "" {
-			return "alignment probe failed: " + a.lastProbeErr
+			return a.tr("alignment probe failed: ", "对齐探测失败：") + a.lastProbeErr
 		}
 		return ""
 	}
 	report := a.reportOf(a.lastProbe)
 	switch report.state() {
 	case "refused":
-		return fmt.Sprintf("no suggestion for %s: %s (peak %.3f, next %.3f)",
-			shortURI(report.Target.URI), report.Reason, report.Peak, report.RunnerUp)
+		return fmt.Sprintf(
+			a.tr("no suggestion for %s: %s (peak %.3f, next %.3f)", "%s 没有建议：%s（峰值 %.3f，次高 %.3f）"),
+			shortURI(report.Target.URI), report.Reason, report.Peak, report.RunnerUp,
+		)
 	case "expired":
-		return fmt.Sprintf("suggestion for %s expired: %s", shortURI(report.Target.URI), report.Expired)
+		return fmt.Sprintf(a.tr("suggestion for %s expired: %s", "%s 的建议已过期：%s"),
+			shortURI(report.Target.URI), report.Expired)
 	default:
-		return fmt.Sprintf("suggested %+.3fs for %s (now %+.3fs)", report.Suggested.Seconds(),
-			shortURI(report.Target.URI), report.Current.Seconds())
+		return fmt.Sprintf(a.tr("suggested %+.3fs for %s (now %+.3fs)", "建议 %s 使用 %+.3fs（当前 %+.3fs）"),
+			report.Suggested.Seconds(), shortURI(report.Target.URI), report.Current.Seconds())
 	}
 }
 
@@ -204,15 +221,31 @@ func hasProbe(s alignSuggestion) bool {
 // windowLabel names one side of a comparison: its place in the session, the
 // track that was read, and the address a person recognises.
 func windowLabel(w alignWindow) string {
-	return fmt.Sprintf("source %d (%s) · %s", w.Index+1, trackName(w.Track), shortURI(w.URI))
+	return windowLabelFor(nil, w)
+}
+
+func windowLabelFor(a *appState, w alignWindow) string {
+	return fmt.Sprintf(alignText(a, "source %d (%s) · %s", "来源 %d（%s）· %s"),
+		w.Index+1, trackNameFor(a, w.Track), shortURI(w.URI))
 }
 
 // trackName keeps a track id out of the middle of a sentence when it is empty.
 func trackName(track core.TrackID) string {
+	return trackNameFor(nil, track)
+}
+
+func trackNameFor(a *appState, track core.TrackID) string {
 	if track == "" {
-		return "no track"
+		return alignText(a, "no track", "无音轨")
 	}
 	return string(track)
+}
+
+func alignText(a *appState, en, zh string) string {
+	if a == nil {
+		return en
+	}
+	return a.tr(en, zh)
 }
 
 // roundMS keeps a duration readable: ten milliseconds is finer than the probe

@@ -49,12 +49,19 @@ func (r *dvrRunner) usage() dvrUsage {
 // print. The instance is named by a short digest: it tells one buffer from the
 // next without filling the row with a timestamp.
 func (r *dvrRunner) usageLine(uri string) string {
+	return r.usageLineFor(nil, uri)
+}
+
+func (r *dvrRunner) usageLineFor(a *appState, uri string) string {
 	usage := r.usage()
-	line := fmt.Sprintf("%s · cache %s in %d segment(s) · recordings %d (%s) · pending cleanup %d · buffer %s",
-		shortURI(uri), byteLine(usage.bufferBytes), usage.segments,
-		usage.recordings, byteLine(usage.recordingBytes), usage.pending, instanceName(r.buffer.Instance()))
+	line := fmt.Sprintf(
+		dvrText(a, "%s · cache %s in %d segment(s) · recordings %d (%s) · pending cleanup %d · buffer %s",
+			"%s · 缓存 %s，共 %d 个分段 · 录像 %d 个（%s）· 待清理 %d 个 · 缓冲区 %s"),
+		shortURI(uri), dvrByteLine(a, usage.bufferBytes), usage.segments,
+		usage.recordings, dvrByteLine(a, usage.recordingBytes), usage.pending, dvrInstanceName(a, r.buffer.Instance()),
+	)
 	if usage.readErr != "" {
-		line += " · the source cannot be read: " + usage.readErr
+		line += dvrText(a, " · the source cannot be read: ", " · 来源当前无法读取：") + usage.readErr
 	}
 	return line
 }
@@ -127,10 +134,16 @@ func (r *dvrRunner) cleanupRecordings() dvrCleanup {
 
 // line summarises a pass in one sentence.
 func (c dvrCleanup) line() string {
+	return c.lineFor(nil)
+}
+
+func (c dvrCleanup) lineFor(a *appState) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "removed %d recording(s), %s freed", c.removed, byteLine(c.freed))
+	fmt.Fprintf(&b, dvrText(a, "removed %d recording(s), %s freed", "已移除 %d 个录像，释放 %s"),
+		c.removed, dvrByteLine(a, c.freed))
 	if len(c.kept) > 0 {
-		fmt.Fprintf(&b, "; kept %d (%s)", len(c.kept), strings.Join(c.kept, "; "))
+		fmt.Fprintf(&b, dvrText(a, "; kept %d (%s)", "；保留 %d 个（%s）"),
+			len(c.kept), strings.Join(c.kept, "; "))
 	}
 	return b.String()
 }
@@ -146,22 +159,25 @@ func (a *appState) cleanupDVR() dvrCleanup {
 		total.freed += one.freed
 		total.kept = append(total.kept, one.kept...)
 	}
-	a.dvrNote = total.line()
-	log.Printf("dvr: cleanup: %s", a.dvrNote)
+	a.dvrNote = total.lineFor(a)
+	log.Printf("dvr: cleanup: %s", total.line())
 	return total
 }
 
 // budgetLine states the limits in force and where they came from, so the page can
 // show them next to the live numbers without either being mistaken for the other.
 func (a *appState) budgetLine() string {
-	return fmt.Sprintf("limits in force: %s (from %s) — a limit, not what is in use", a.budget.line(), a.budgetFrom)
+	return fmt.Sprintf(
+		a.tr("limits in force: %s (from %s) — a limit, not what is in use", "限额：%s（来自 %s）— 这是限额，不是当前用量"),
+		a.budget.line(), a.budgetFrom,
+	)
 }
 
 // dvrRows builds the diagnostics lines for every buffer this run opened.
 func (a *appState) dvrRows() []string {
 	rows := make([]string, 0, len(a.runners))
 	for _, tracked := range a.runners {
-		rows = append(rows, tracked.runner.usageLine(tracked.uri))
+		rows = append(rows, tracked.runner.usageLineFor(a, tracked.uri))
 	}
 	return rows
 }
@@ -169,11 +185,15 @@ func (a *appState) dvrRows() []string {
 // byteLine writes a byte count the way the rest of the interface does: whole
 // numbers for small sizes, one decimal for the units above.
 func byteLine(bytes int64) string {
+	return dvrByteLine(nil, bytes)
+}
+
+func dvrByteLine(a *appState, bytes int64) string {
 	switch {
 	case bytes == 0:
-		return "0 bytes"
+		return dvrText(a, "0 bytes", "0 字节")
 	case bytes < 1024:
-		return fmt.Sprintf("%d bytes", bytes)
+		return fmt.Sprintf(dvrText(a, "%d bytes", "%d 字节"), bytes)
 	case bytes < 1<<20:
 		return fmt.Sprintf("%.1f KiB", float64(bytes)/(1<<10))
 	case bytes < 1<<30:
@@ -181,6 +201,20 @@ func byteLine(bytes int64) string {
 	default:
 		return fmt.Sprintf("%.1f GiB", float64(bytes)/(1<<30))
 	}
+}
+
+func dvrInstanceName(a *appState, instance string) string {
+	if instance == "" {
+		return dvrText(a, "buffer", "缓冲区")
+	}
+	return instanceName(instance)
+}
+
+func dvrText(a *appState, en, zh string) string {
+	if a == nil {
+		return en
+	}
+	return a.tr(en, zh)
 }
 
 // recordingLine names one published recording, used by the checks that have to

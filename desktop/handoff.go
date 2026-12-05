@@ -38,6 +38,7 @@ type handoffServer struct {
 	secret        string
 	allowedOrigin string
 	closeDone     <-chan struct{}
+	translate     func(en, zh string) string
 	// add is the window's own add command, handed in when the listener starts so
 	// an accepted address takes exactly the path the chooser's Add takes.
 	add func(string) commandResult
@@ -77,6 +78,7 @@ func startHandoff(a *appState, port int) (*handoffServer, error) {
 		allowedOrigin: pinnedExtensionOrigin,
 		closeDone:     a.closeDone,
 		add:           a.handoffAdd,
+		translate:     a.tr,
 	}
 	if a.window != nil {
 		h.onMain = a.window.Update
@@ -151,9 +153,16 @@ func (h *handoffServer) codeLine() string {
 	h.mu.Unlock()
 	left := time.Until(expiry).Round(time.Second)
 	if left < 0 {
-		return h.addr + " · the pairing code has expired; make a new one"
+		return h.addr + h.text(" · the pairing code has expired; make a new one", " · 配对码已过期；请生成新码")
 	}
-	return fmt.Sprintf("%s · pairing code %s (expires in %s)", h.addr, code, left)
+	return fmt.Sprintf(h.text("%s · pairing code %s (expires in %s)", "%s · 配对码 %s（%s 后过期）"), h.addr, code, left)
+}
+
+func (h *handoffServer) text(en, zh string) string {
+	if h == nil || h.translate == nil {
+		return en
+	}
+	return h.translate(en, zh)
 }
 
 // localOnly refuses anything that did not arrive with the exact Host the

@@ -166,23 +166,49 @@ func (a *appState) noticeLines() []string {
 	if !ok {
 		return nil
 	}
-	head := fmt.Sprintf("replay %d · event %s · %s", report.ID, formatEvent(report.Event), report.Phase)
+	head := fmt.Sprintf(
+		a.tr("replay %d · event %s · %s", "回放 %d · 事件 %s · %s"),
+		report.ID, formatEvent(report.Event), a.replayPhaseName(report.Phase),
+	)
 	if report.Reason != "" {
-		head += " · " + report.Reason
+		head += a.tr(" · reason: ", " · 原因：") + report.Reason
 	}
 	lines := []string{head}
 	for _, source := range report.Sources {
 		if !source.Settled {
-			lines = append(lines, fmt.Sprintf("%s: asked %s, no position reported", source.Source, source.Requested))
+			lines = append(lines, fmt.Sprintf(
+				a.tr("%s: asked %s, no position reported", "%s：请求 %s，未报告位置"),
+				source.Source, source.Requested,
+			))
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("%s: asked %s, reported %s (residual %s)",
-			source.Source, source.Requested, source.Reported, source.Residual))
+		lines = append(lines, fmt.Sprintf(
+			a.tr("%s: asked %s, reported %s (residual %s)", "%s：请求 %s，报告 %s（残差 %s）"),
+			source.Source, source.Requested, source.Reported, source.Residual,
+		))
 	}
 	if report.Phase == replayCommitted {
-		lines = append(lines, "position settled, the frame is not confirmed")
+		lines = append(lines, a.tr("position settled, the frame is not confirmed", "位置已稳定，但画面尚未确认"))
 	}
 	return lines
+}
+
+func (a *appState) replayPhaseName(phase replayPhase) string {
+	if !a.chinese() {
+		return phase.String()
+	}
+	switch phase {
+	case replayPreparing:
+		return "准备中"
+	case replayCommitted:
+		return "已提交"
+	case replayRefused:
+		return "已拒绝"
+	case replayRolledBack:
+		return "已回滚"
+	default:
+		return fmt.Sprintf("阶段(%d)", int(phase))
+	}
 }
 
 // noticeColor keeps a committed account readable and everything else visibly

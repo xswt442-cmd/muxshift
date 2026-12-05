@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -388,12 +391,8 @@ func validateSettings(s settings) error {
 	// value means "this file predates the field", which is not a mistake: the
 	// reader fills it with the default. Rejecting the whole file over it would
 	// throw away settings the user did choose.
-	if s.Language != "" {
-		switch normalizeLanguage(s.Language) {
-		case languageAuto, languageZH, languageEN:
-		default:
-			return fmt.Errorf("language %q is not auto, zh or en", s.Language)
-		}
+	if !validLanguageSetting(s.Language) {
+		return fmt.Errorf("language %q is not auto, zh, en, zh-cn, zh-hans, zh-tw or zh-hant", s.Language)
 	}
 	if s.ConsoleLayout != "" {
 		switch s.ConsoleLayout {
@@ -472,11 +471,25 @@ func loadSettings(path string) (settings, string) {
 	if err != nil {
 		return st, fmt.Sprintf("could not read %s (%v); using the defaults", path, err)
 	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return st, fmt.Sprintf("%s is not a settings object (empty file); using the defaults", path)
+	}
+	if bytes.Equal(trimmed, []byte("null")) {
+		return st, fmt.Sprintf("%s is not a settings object (null); using the defaults", path)
+	}
 	loaded := defaultSettings()
-	dec := json.NewDecoder(bytes.NewReader(data))
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&loaded); err != nil {
 		return st, fmt.Sprintf("%s is not a settings file (%v); using the defaults", path, err)
+	}
+	var trailing json.RawMessage
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err == nil {
+			err = errors.New("more than one JSON value")
+		}
+		return st, fmt.Sprintf("%s has data after the settings object (%v); using the defaults", path, err)
 	}
 	if err := validateSettings(loaded); err != nil {
 		return st, fmt.Sprintf("%s does not validate (%v); using the defaults", path, err)
@@ -541,6 +554,10 @@ func saveSettings(path string, st settings) error {
 		tmp.Close()
 		return err
 	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
@@ -554,12 +571,19 @@ func saveSettings(path string, st settings) error {
 		if last = os.Rename(name, path); last == nil {
 			return nil
 		}
-		if !errors.Is(last, fs.ErrPermission) {
+		if !retrySettingsRename(last) {
 			return last
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	return last
+}
+
+func retrySettingsRename(err error) bool {
+	if errors.Is(err, fs.ErrPermission) {
+		return true
+	}
+	return runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(32))
 }
 
 // applySettingsState copies the draft into the live settings and pushes the

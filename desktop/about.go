@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"runtime"
 	"strconv"
@@ -15,7 +17,11 @@ import (
 	"github.com/xswt442-cmd/muxshift/desktop/internal/win"
 )
 
-const latestReleaseURL = "https://api.github.com/repos/xswt442-cmd/muxshift/releases/latest"
+const (
+	latestReleaseURL      = "https://api.github.com/repos/xswt442-cmd/muxshift/releases/latest"
+	releasePageURLPrefix  = "https://github.com/xswt442-cmd/muxshift/"
+	maxLatestReleaseBytes = 1 << 20
+)
 
 // updateView is the About page's snapshot of the last check. The check runs
 // off the drawing thread; the mutex keeps the page from reading a half-written
@@ -56,7 +62,11 @@ func (a *appState) checkForUpdates() {
 			a.updateErr = ""
 		}
 		a.updateMu.Unlock()
-		a.invalidate()
+		a.mainDo(func() {
+			if !a.closed {
+				a.invalidate()
+			}
+		})
 	}()
 }
 
@@ -86,7 +96,9 @@ func fetchLatestRelease() (latestRelease, error) {
 	}
 	request.Header.Set("Accept", "application/vnd.github+json")
 	request.Header.Set("User-Agent", "MuxShift/"+version.BuildVersion)
-	response, err := (&http.Client{Timeout: 10 * time.Second}).Do(request)
+	client := &http.Client{Timeout: 10 * time.Second}
+	defer client.CloseIdleConnections()
+	response, err := client.Do(request)
 	if err != nil {
 		return latestRelease{}, fmt.Errorf("could not reach GitHub: %w", err)
 	}
@@ -94,54 +106,163 @@ func fetchLatestRelease() (latestRelease, error) {
 	if response.StatusCode != http.StatusOK {
 		return latestRelease{}, fmt.Errorf("GitHub answered %s", response.Status)
 	}
+	release, err := decodeLatestRelease(response.Body)
+	if err != nil {
+		return latestRelease{}, err
+	}
+	return release, nil
+}
+
+func decodeLatestRelease(body io.Reader) (latestRelease, error) {
 	var release latestRelease
-	if err := json.NewDecoder(response.Body).Decode(&release); err != nil {
+	if err := json.NewDecoder(io.LimitReader(body, maxLatestReleaseBytes)).Decode(&release); err != nil {
 		return latestRelease{}, fmt.Errorf("GitHub sent an unreadable answer: %w", err)
 	}
 	if release.TagName == "" {
 		return latestRelease{}, fmt.Errorf("GitHub did not name a release")
 	}
+	if !validReleasePageURL(release.HTMLURL) {
+		return latestRelease{}, errors.New("GitHub sent a release page outside the MuxShift repository")
+	}
 	return release, nil
 }
 
-// compareVersions compares x.y.z strings. A development build (0.0.0-dev) is
-// older than every release; a malformed value is not ordered.
+func validReleasePageURL(address string) bool {
+	return strings.HasPrefix(address, releasePageURLPrefix)
+}
+
+type parsedVersion struct {
+	core       [3]int
+	prerelease []string
+}
+
+// compareVersions orders semantic versions. Build metadata is ignored and a
+// prerelease is older than its release, so 0.0.5-dev precedes 0.0.5.
 func compareVersions(current, latest string) (int, error) {
-	parse := func(value string) ([3]int, error) {
-		var out [3]int
-		value = strings.TrimSpace(strings.TrimPrefix(value, "v"))
-		value = strings.SplitN(value, "+", 2)[0]
-		value = strings.SplitN(value, "-", 2)[0]
-		parts := strings.Split(value, ".")
-		if len(parts) != 3 {
-			return out, fmt.Errorf("%q is not x.y.z", value)
-		}
-		for i, part := range parts {
-			n, err := strconv.Atoi(part)
-			if err != nil || n < 0 {
-				return out, fmt.Errorf("%q is not x.y.z", value)
-			}
-			out[i] = n
-		}
-		return out, nil
-	}
-	a, err := parse(current)
+	a, err := parseVersion(current)
 	if err != nil {
 		return 0, err
 	}
-	b, err := parse(latest)
+	b, err := parseVersion(latest)
 	if err != nil {
 		return 0, err
 	}
-	for i := range a {
-		if a[i] < b[i] {
+	for i := range a.core {
+		if a.core[i] < b.core[i] {
 			return -1, nil
 		}
-		if a[i] > b[i] {
+		if a.core[i] > b.core[i] {
 			return 1, nil
 		}
 	}
-	return 0, nil
+	return comparePrerelease(a.prerelease, b.prerelease), nil
+}
+
+func parseVersion(value string) (parsedVersion, error) {
+	var out parsedVersion
+	original := value
+	value = strings.TrimSpace(strings.TrimPrefix(value, "v"))
+	main, build, hasBuild := strings.Cut(value, "+")
+	if hasBuild && (build == "" || strings.Contains(build, "+") || !validVersionIdentifiers(build, false)) {
+		return out, fmt.Errorf("%q is not a semantic version", original)
+	}
+	core, prerelease, hasPrerelease := strings.Cut(main, "-")
+	if hasPrerelease && (prerelease == "" || !validVersionIdentifiers(prerelease, true)) {
+		return out, fmt.Errorf("%q is not a semantic version", original)
+	}
+	parts := strings.Split(core, ".")
+	if len(parts) != 3 {
+		return out, fmt.Errorf("%q is not x.y.z", core)
+	}
+	for i, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 || (len(part) > 1 && part[0] == '0') {
+			return out, fmt.Errorf("%q is not x.y.z", core)
+		}
+		out.core[i] = n
+	}
+	if hasPrerelease {
+		out.prerelease = strings.Split(prerelease, ".")
+	}
+	return out, nil
+}
+
+func validVersionIdentifiers(value string, prerelease bool) bool {
+	for _, identifier := range strings.Split(value, ".") {
+		if identifier == "" {
+			return false
+		}
+		for _, ch := range identifier {
+			if (ch < '0' || ch > '9') && (ch < 'A' || ch > 'Z') &&
+				(ch < 'a' || ch > 'z') && ch != '-' {
+				return false
+			}
+		}
+		if prerelease && isNumericIdentifier(identifier) &&
+			len(identifier) > 1 && identifier[0] == '0' {
+			return false
+		}
+	}
+	return true
+}
+
+func comparePrerelease(a, b []string) int {
+	switch {
+	case len(a) == 0 && len(b) == 0:
+		return 0
+	case len(a) == 0:
+		return 1
+	case len(b) == 0:
+		return -1
+	}
+	for i := 0; i < len(a) && i < len(b); i++ {
+		aNumeric, bNumeric := isNumericIdentifier(a[i]), isNumericIdentifier(b[i])
+		switch {
+		case aNumeric && bNumeric:
+			if len(a[i]) < len(b[i]) {
+				return -1
+			}
+			if len(a[i]) > len(b[i]) {
+				return 1
+			}
+			if a[i] < b[i] {
+				return -1
+			}
+			if a[i] > b[i] {
+				return 1
+			}
+		case aNumeric:
+			return -1
+		case bNumeric:
+			return 1
+		default:
+			if a[i] < b[i] {
+				return -1
+			}
+			if a[i] > b[i] {
+				return 1
+			}
+		}
+	}
+	if len(a) < len(b) {
+		return -1
+	}
+	if len(a) > len(b) {
+		return 1
+	}
+	return 0
+}
+
+func isNumericIdentifier(value string) bool {
+	if value == "" {
+		return false
+	}
+	for _, ch := range value {
+		if ch < '0' || ch > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *appState) aboutPage(c *ui.Context) {
@@ -171,6 +292,7 @@ func (a *appState) aboutPage(c *ui.Context) {
 	a.extensionBlock(c)
 	ui.Box(c).WidthPercent(100).Height(1).Background(colorLineSoft)
 	view := a.updateSnapshot()
+	comparison, comparisonErr := compareVersions(version.BuildVersion, view.latest)
 	ui.Row(c).Gap(spaceSm).AlignItems(ui.Center).Children(func() {
 		label := a.tr("Check for updates", "检查更新")
 		if view.busy {
@@ -184,13 +306,17 @@ func (a *appState) aboutPage(c *ui.Context) {
 			ui.Text(c, a.tr("Update check failed: ", "检查更新失败：")+view.err).FontSize(textSmall).TextColor(colorBad).Wrap()
 		case !view.checked:
 			ui.Text(c, a.tr("Not checked yet.", "还没有检查。")).FontSize(textSmall).TextColor(colorTextDim)
-		case versionsEqual(view.latest, version.BuildVersion):
+		case comparisonErr != nil:
+			ui.Text(c, a.tr("The published version could not be compared.", "无法比较已发布版本。")).FontSize(textSmall).TextColor(colorBad).Wrap()
+		case comparison == 0:
 			ui.Text(c, a.tr("This is the latest release.", "已经是最新版本。")).FontSize(textSmall).TextColor(colorGood)
+		case comparison < 0:
+			ui.Text(c, a.tr("Update available: ", "有可用更新：")+view.latest).FontSize(textSmall).TextColor(colorText)
 		default:
-			ui.Text(c, a.tr("Latest release: ", "最新版本：")+view.latest).FontSize(textSmall).TextColor(colorText)
+			ui.Text(c, a.tr("This build is newer than the latest release.", "当前版本高于已发布版本。")).FontSize(textSmall).TextColor(colorGood)
 		}
 	})
-	if view.url != "" && !versionsEqual(view.latest, version.BuildVersion) {
+	if view.url != "" && comparisonErr == nil && comparison < 0 {
 		a.secondaryButton(c, "about-open-release", a.tr("Open release page", "打开发布页"), 180, true, func() {
 			a.openReleasePage(view.url, c.OpenURLThen)
 		})

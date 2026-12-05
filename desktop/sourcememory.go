@@ -169,6 +169,9 @@ func normalizeHTTPIdentity(raw string) (string, error) {
 	if name, port, err := net.SplitHostPort(host); err == nil {
 		if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
 			host = name
+			if strings.Contains(name, ":") {
+				host = "[" + name + "]"
+			}
 		}
 	}
 	identity := scheme + "://" + host + u.EscapedPath()

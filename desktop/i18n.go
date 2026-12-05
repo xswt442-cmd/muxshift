@@ -14,14 +14,24 @@ const (
 	languageEN   = "en"
 )
 
-// normalizeLanguage maps what the settings file holds onto one of the three
-// values. An unknown value falls back to auto rather than to English: a typo in
-// the file must not silently change the language for a Chinese user.
+// validLanguageSetting checks the stored spelling directly. Validation rejects
+// an unknown value instead of letting normalization hide it as automatic.
+func validLanguageSetting(value string) bool {
+	switch value {
+	case "", "auto", "zh", "en", "zh-cn", "zh-hans", "zh-tw", "zh-hant":
+		return true
+	}
+	return false
+}
+
+// normalizeLanguage maps a validated setting onto one of the three modes the
+// window implements. Simplified and traditional Chinese spellings share the
+// Chinese UI because both resource sets are the same language.
 func normalizeLanguage(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "zh", "zh-cn", "zh-hans", "chinese":
+	case "zh", "zh-cn", "zh-hans", "zh-tw", "zh-hant":
 		return languageZH
-	case "en", "en-us", "english":
+	case "en":
 		return languageEN
 	}
 	return languageAuto

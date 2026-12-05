@@ -2294,8 +2294,7 @@ func TestPlanReplaySeekRefusesABufferWithoutARecording(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new session: %v", err)
 	}
-	buffer, add := fixtureBufferOptions(t, dvr.Options{Source: "source-1"})
-	add(1, false)
+	buffer, _ := fixtureBufferOptions(t, dvr.Options{Source: "source-1"})
 	uri := "http://example.invalid/source-1/index.m3u8"
 	app.runners = append(app.runners, trackedRunner{uri: uri, runner: &dvrRunner{source: "source-1", buffer: buffer}})
 	it := &item{uri: uri, source: core.Source{ID: "source-1"}, video: "track-1", generation: 1}

@@ -27,7 +27,7 @@ func TestWaitSeekPlayersReturnsAfterAbortWithQueuedUICallback(t *testing.T) {
 	app, _, _ := newStoreFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	step := &seekTxnStep{item: app.items[0], player: &fakeSeekPlayer{}}
+	step := &seekTxnStep{item: app.items[0], source: app.items[0].source.ID, sourceName: app.name(app.items[0]), player: &fakeSeekPlayer{}}
 	txn := &seekTxn{ctx: ctx, cancel: cancel, steps: []*seekTxnStep{step}}
 	app.seek = txn
 	callbacks := make(chan func(), 1)
@@ -1681,6 +1681,26 @@ func TestEnterReplayTxnCommitsEverySource(t *testing.T) {
 	}
 }
 
+func TestPrepareSeekTxnRechecksSourceOnDrawingThread(t *testing.T) {
+	session, opened := enterReplaySession(t)
+	checks := make(chan func(), 1)
+	session.app.seekMain = func(fn func()) { checks <- fn }
+	if err := session.app.startEnterReplayTxn(session.items, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case check := <-checks:
+		session.items[0].generation++
+		check()
+	case <-time.After(time.Second):
+		t.Fatal("the transaction did not dispatch the entry recheck before preparing files")
+	}
+	waitSeekTxn(t, session.app)
+	if len(*opened) != 0 || !strings.Contains(session.app.notice.Line(), "after the entry was planned") {
+		t.Fatalf("entry continued after the source changed: opened %d, report %s", len(*opened), session.app.notice.Line())
+	}
+}
+
 func TestEnterReplayTxnLeavesTheStageAloneWhenAPlayerCannotOpen(t *testing.T) {
 	session, _ := enterReplaySession(t)
 	inner := session.app.openSeek
@@ -2535,6 +2555,7 @@ func TestARecordingPlayerIsAskedForItsOwnZero(t *testing.T) {
 
 type fakeSeekPlayer struct {
 	pauses, plays, seeks int
+	muted                bool
 	seekStarted          chan struct{}
 	seekRelease          chan struct{}
 	readyStarted         chan struct{}
@@ -2591,8 +2612,12 @@ func (p *fakeSeekPlayer) Seek(target time.Duration) {
 	}
 }
 func (p *fakeSeekPlayer) SetVolume(float64) *ui.VideoPlayer { return nil }
-func (p *fakeSeekPlayer) SetMuted(bool) *ui.VideoPlayer     { return nil }
-func (p *fakeSeekPlayer) Close()                            { p.closed = true }
+
+func (p *fakeSeekPlayer) SetMuted(muted bool) *ui.VideoPlayer {
+	p.muted = muted
+	return nil
+}
+func (p *fakeSeekPlayer) Close() { p.closed = true }
 
 // seekTxnFixture is the two-source session the transaction tests run against,
 // with the player and thread seams pointed at test doubles.
@@ -2637,6 +2662,7 @@ func waitSeekTxn(t *testing.T, app *appState) {
 
 func TestSeekTxnCutsAndCommitsEverySource(t *testing.T) {
 	session, opened := seekTxnFixture(t)
+	session.app.masterMute = true
 	before := make([]*dvr.Recording, len(session.items))
 	for index, it := range session.items {
 		before[index] = it.replay
@@ -2648,6 +2674,11 @@ func TestSeekTxnCutsAndCommitsEverySource(t *testing.T) {
 
 	if len(*opened) != 2 {
 		t.Fatalf("opened %d players, want 2", len(*opened))
+	}
+	for _, player := range *opened {
+		if !player.muted {
+			t.Fatal("a replacement was committed without applying master mute")
+		}
 	}
 	for index, it := range session.items {
 		if it.replay == before[index] {
@@ -3151,7 +3182,7 @@ func allClosed(players []*fakeSeekPlayer) bool {
 func settleTxnFor(session replaySeekState, player desktopPlayer, offset time.Duration) *seekTxn {
 	return &seekTxn{
 		event: 6 * time.Second,
-		steps: []*seekTxnStep{{item: session.items[0], player: player, offset: offset}},
+		steps: []*seekTxnStep{{item: session.items[0], source: session.items[0].source.ID, sourceName: session.app.name(session.items[0]), player: player, offset: offset}},
 	}
 }
 

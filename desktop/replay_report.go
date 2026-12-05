@@ -116,7 +116,7 @@ func (txn *seekTxn) reportFor(phase replayPhase, reason string) replayReport {
 	}
 	report := replayReport{ID: txn.id, Event: txn.event, Phase: phase, Reason: reason, Kind: kind}
 	for _, step := range txn.steps {
-		source := replayReportSource{Source: step.item.source.ID, Requested: step.offset}
+		source := replayReportSource{Source: step.source, Requested: step.offset}
 		if step.measured {
 			source.Reported = step.reported
 			source.Residual = step.reported - step.offset

@@ -123,6 +123,37 @@ func TestReplayCommitKeepsDrawnPlayerDuringHandover(t *testing.T) {
 	}
 }
 
+func TestReplayCommitAppliesSceneAudioAndMuteUnaligned(t *testing.T) {
+	for _, protect := range []bool{false, true} {
+		name := "scene volume"
+		if protect {
+			name = "unaligned mute"
+		}
+		t.Run(name, func(t *testing.T) {
+			app := mixerFixture(t)
+			app.settings.MuteUnaligned = protect
+			app.onMain = func(fn func()) { fn() }
+			it := app.items[0]
+			if _, err := app.session.SetSceneAudio(app.scene, it.audio, 0.35, false); err != nil {
+				t.Fatal(err)
+			}
+			player, err := ui.NewVideoPlayer(&lifecycleDecoder{closed: make(chan struct{}, 1)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(player.Close)
+			it.swap = &replaySwap{item: it, player: player, generation: it.generation}
+			app.commitReplay(it.swap, dvr.Anchor{}, nil)
+			if it.player != player || player.Muted() != protect {
+				t.Fatalf("replacement player installed=%t, muted=%t, want muted=%t", it.player == player, player.Muted(), protect)
+			}
+			if !protect && player.Volume() != app.volumeFor(0.35) {
+				t.Fatalf("replacement player volume = %v, want %v", player.Volume(), app.volumeFor(0.35))
+			}
+		})
+	}
+}
+
 func checkShutdownRecordingRelease(t *testing.T, advanceFrames bool) {
 	t.Helper()
 	a, err := newAppState(nil)

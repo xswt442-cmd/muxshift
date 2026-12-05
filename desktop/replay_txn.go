@@ -1,16 +1,6 @@
-// P16.4b-2: the replay transaction.
-//
-// An authorisation says where each source would have to be cut and which
-// position in the file the target sits at (core/dvr/seek.go, P16.4a). This file
-// turns such a decision into the resources a replay needs 闂?a recording that
-// really contains the target, the lease that keeps that file alive, and a player
-// that has shown a picture 闂?and commits them only while the decision still
-// holds. Until the commit, every source keeps the player and the lease it had,
-// so a failure anywhere leaves the window exactly as it was.
-//
-// It does not seek: after the commit the new players sit at the start of their
-// files, which is the target. Asking them for a position and confirming it is
-// P16.4b-3.
+// A replay transaction prepares the recordings, leases and players for a
+// target. It installs the replacements only once they are ready and the
+// authorisation still describes the session.
 package main
 
 import (
@@ -26,6 +16,8 @@ import (
 // seekTxnStep is one source's share of a replay transaction.
 type seekTxnStep struct {
 	item       *item
+	source     core.SourceID
+	sourceName string
 	runner     *dvrRunner
 	generation int
 
@@ -114,7 +106,7 @@ type seekTxn struct {
 // not cover it.
 func (txn *seekTxn) stepFor(source core.SourceID) *seekTxnStep {
 	for _, step := range txn.steps {
-		if step.item.source.ID == source {
+		if step.source == source {
 			return step
 		}
 	}
@@ -167,6 +159,8 @@ func (a *appState) startSeekTxn(items []*item, event time.Duration) (err error) 
 		}
 		txn.steps = append(txn.steps, &seekTxnStep{
 			item:       it,
+			source:     it.source.ID,
+			sourceName: a.name(it),
 			runner:     runner,
 			generation: it.generation,
 			content:    hop.Content,
@@ -194,7 +188,7 @@ func (a *appState) prepareSeekTxn(txn *seekTxn) {
 	// no longer holds. A seek has nothing to confirm yet at this point; its
 	// plan is rebuilt from the recordings and checked at the commit.
 	if txn.kind == replayKindEnter {
-		if err := a.recheckReplayEntry(txn.entry); err != nil {
+		if err := a.recheckReplayEntryOnMain(txn); err != nil {
 			a.abortSeekTxn(txn, err.Error())
 			return
 		}
@@ -208,7 +202,7 @@ func (a *appState) prepareSeekTxn(txn *seekTxn) {
 		}
 		recording, lease, err := step.runner.recordAndHold(step.content)
 		if err != nil {
-			a.abortSeekTxn(txn, fmt.Sprintf("cut %s at %s: %v", a.name(step.item), shortDuration(step.content), err))
+			a.abortSeekTxn(txn, fmt.Sprintf("cut %s at %s: %v", step.sourceName, shortDuration(step.content), err))
 			return
 		}
 		a.tookLease()
@@ -252,7 +246,7 @@ func (a *appState) prepareSeekTxn(txn *seekTxn) {
 	// The cuts took time. An entry still has to be the same entry: the stage it
 	// came from may have been paused, replaced or realigned meanwhile.
 	if txn.kind == replayKindEnter {
-		if err := a.recheckReplayEntry(txn.entry); err != nil {
+		if err := a.recheckReplayEntryOnMain(txn); err != nil {
 			a.abortSeekTxn(txn, err.Error())
 			return
 		}
@@ -425,6 +419,7 @@ func (a *appState) commitSeekTxn(txn *seekTxn) {
 		// looked while the commit was finishing must not see the slot free and
 		// then read the previous transaction's "preparing" line.
 		a.seekMu.Unlock()
+		a.apply()
 		for i, old := range previous {
 			if video := rawPlayer(old.player); video != nil {
 				a.retireMediaOnMain([]pendingClose{{player: video, lease: old.lease}}, nil, nil)
@@ -583,12 +578,13 @@ func (a *appState) abortSeekTxn(txn *seekTxn, why string) {
 		step.player = nil
 		step.lease = nil
 	}
+	report := txn.reportFor(replayRolledBack, why)
 	a.seekMu.Unlock()
 	for _, item := range give {
 		a.closeReplayPlayer(item.player, item.lease)
 	}
 	logf("seek", "rolled back the replay for event %s: %s", shortDuration(txn.event), why)
-	txn.noticeOnce.Do(func() { a.publishReport(txn.reportFor(replayRolledBack, why)) })
+	txn.noticeOnce.Do(func() { a.publishReport(report) })
 	a.clearSeek(txn)
 }
 
@@ -695,7 +691,7 @@ func (a *appState) settleSeekTxn(txn *seekTxn) error {
 			return fmt.Errorf("the session did not run the seek step within %s", seekDispatchWait)
 		}
 		if !out.acted {
-			return fmt.Errorf("%s was not asked to seek: the transaction had been stopped", a.name(step.item))
+			return fmt.Errorf("%s was not asked to seek: the transaction had been stopped", step.sourceName)
 		}
 		step.wasPlaying = out.playing
 		opened = append(opened, out.at)
@@ -731,19 +727,19 @@ func (a *appState) settleSeekTxn(txn *seekTxn) error {
 			case !dispatched:
 				frames[i].err = fmt.Errorf("the session did not report the player's state within %s", seekDispatchWait)
 			case !out.acted:
-				return fmt.Errorf("%s was not read: the transaction had been stopped", a.name(step.item))
+				return fmt.Errorf("%s was not read: the transaction had been stopped", step.sourceName)
 			default:
 				frames[i] = out.frame
 			}
 			frame := frames[i]
 			if frame.err != nil {
 				failed = i
-				short = fmt.Sprintf("%s reports an engine error: %v", a.name(step.item), frame.err)
+				short = fmt.Sprintf("%s reports an engine error: %s", step.sourceName, redactSecrets(frame.err.Error()))
 				break
 			}
 			if !frame.ready || frame.buffering {
 				failed = i
-				short = fmt.Sprintf("%s is not ready yet", a.name(step.item))
+				short = fmt.Sprintf("%s is not ready yet", step.sourceName)
 				break
 			}
 			if absDuration(frame.position-step.offset) > seekSettleTolerance {
@@ -751,7 +747,7 @@ func (a *appState) settleSeekTxn(txn *seekTxn) error {
 					attempts[i]++
 					issued[i] = time.Now()
 					logf("seek", "%s did not take the first request; asking again (%d/%d)",
-						a.name(step.item), attempts[i], settleAttempts)
+						step.sourceName, attempts[i], settleAttempts)
 					out, dispatched := a.seekStep(txn, step, func(player desktopPlayer) stepOutcome {
 						player.Pause()
 						player.Seek(step.offset)
@@ -762,13 +758,13 @@ func (a *appState) settleSeekTxn(txn *seekTxn) error {
 						break
 					}
 					if !out.acted {
-						return fmt.Errorf("%s was not asked to seek again: the transaction had been stopped", a.name(step.item))
+						return fmt.Errorf("%s was not asked to seek again: the transaction had been stopped", step.sourceName)
 					}
 					stable = 0
 				}
 				failed = i
 				short = fmt.Sprintf("%s reports %s, %s away from the %s it was asked for",
-					a.name(step.item), frame.position, absDuration(frame.position-step.offset), step.offset)
+					step.sourceName, frame.position, absDuration(frame.position-step.offset), step.offset)
 				break
 			}
 		}
@@ -787,13 +783,14 @@ func (a *appState) settleSeekTxn(txn *seekTxn) error {
 					return stepOutcome{}
 				})
 				if !dispatched || !out.acted {
-					logf("seek", "%s was not played again: the step could not run", a.name(step.item))
+					logf("seek", "%s was not played again: the step could not run", step.sourceName)
 				}
 			}
 			landings := make([]seekLanding, 0, len(txn.steps))
+			a.seekMu.Lock()
 			for i, step := range txn.steps {
 				landings = append(landings, seekLanding{
-					source:    step.item.source.ID,
+					source:    step.source,
 					requested: step.offset,
 					reported:  frames[i].position,
 					residual:  frames[i].position - step.offset,
@@ -802,7 +799,6 @@ func (a *appState) settleSeekTxn(txn *seekTxn) error {
 				step.reported = frames[i].position
 				step.measured = true
 			}
-			a.seekMu.Lock()
 			a.settled = landings
 			a.seekMu.Unlock()
 			for _, landing := range landings {
@@ -875,7 +871,7 @@ func (a *appState) waitSeekPlayers(txn *seekTxn) error {
 		// first picture. The wait can last seconds, and a source that moved in
 		// that time must end the attempt rather than commit stale evidence.
 		if txn.kind == replayKindEnter {
-			if err := a.recheckReplayEntry(txn.entry); err != nil {
+			if err := a.recheckReplayEntryOnMain(txn); err != nil {
 				return err
 			}
 		}
@@ -893,13 +889,13 @@ func (a *appState) waitSeekPlayers(txn *seekTxn) error {
 				// The session is not running the steps this transaction
 				// posts, so polling for a picture would only wait out the
 				// budget. Say so and let the transaction end.
-				return fmt.Errorf("%s: the session did not run the picture check within %s", a.name(step.item), seekDispatchWait)
+				return fmt.Errorf("%s: the session did not run the picture check within %s", step.sourceName, seekDispatchWait)
 			}
 			if !out.acted {
-				return fmt.Errorf("%s: the transaction had been stopped", a.name(step.item))
+				return fmt.Errorf("%s: the transaction had been stopped", step.sourceName)
 			}
 			if !out.started {
-				pending = a.name(step.item)
+				pending = step.sourceName
 				break
 			}
 		}

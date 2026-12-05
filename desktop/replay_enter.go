@@ -374,6 +374,20 @@ func (a *appState) recheckReplayEntry(plan *entryPlan) error {
 	return recheckEntry(plan, fresh)
 }
 
+func (a *appState) recheckReplayEntryOnMain(txn *seekTxn) error {
+	var err error
+	if !a.seekOnMain(txn.ctx.Done(), func() {
+		if txn.ctx.Err() != nil || !a.holdsSeek(txn) {
+			err = fmt.Errorf("the session stopped preparing the replay entry")
+			return
+		}
+		err = a.recheckReplayEntry(txn.entry)
+	}) {
+		return fmt.Errorf("the session did not run the replay entry check")
+	}
+	return err
+}
+
 // startEnterReplayTxn turns a live stage into one that replays the same moment
 // at every source. It plans from the live state first, keeps that plan as the
 // evidence the commit has to confirm again, and then hands the work to the same
@@ -419,6 +433,8 @@ func (a *appState) startEnterReplayTxn(items []*item, event time.Duration, expli
 		}
 		txn.steps = append(txn.steps, &seekTxnStep{
 			item:       it,
+			source:     it.source.ID,
+			sourceName: a.name(it),
 			runner:     runner,
 			generation: it.generation,
 			content:    step.Cut,

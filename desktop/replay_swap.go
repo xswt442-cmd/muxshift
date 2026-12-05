@@ -141,6 +141,7 @@ func (a *appState) commitReplay(swap *replaySwap, anchor dvr.Anchor, anchorErr e
 			it.replayAnchorErr = anchorErr
 		}
 		it.generation++
+		a.apply()
 		a.closeReplayPlayerOnMain(old, oldLease)
 		ok = true
 		logf("replay", "committed %s on %s: shows %s..%s of buffer time",

@@ -1748,7 +1748,7 @@ func TestCancellingADecodeEndsTheChild(t *testing.T) {
 	done := make(chan error, 1)
 	started := time.Now()
 	go func() {
-		_, err := decodeEnvelope(ctx, "stall://nowhere", 0, time.Second, func(pid int) {
+		_, err := decodeEnvelope(ctx, "capture.wav", 0, time.Second, func(pid int) {
 			pids <- pid
 		}, nil)
 		done <- err
@@ -1839,7 +1839,7 @@ func TestTheDecoderRecordIsClearedWhenItEnds(t *testing.T) {
 	done := make(chan error, 1)
 	started := time.Now()
 	go func() {
-		_, err := decodeEnvelope(ctx, "stall://nowhere", 0, time.Second, app.noteProbeChild, app.clearProbeChild)
+		_, err := decodeEnvelope(ctx, "capture.wav", 0, time.Second, app.noteProbeChild, app.clearProbeChild)
 		done <- err
 	}()
 
@@ -1883,7 +1883,7 @@ func TestAnEndedDecoderLeavesARunningOneRecorded(t *testing.T) {
 	firstDone := make(chan error, 1)
 	firstPid := make(chan int, 1)
 	go func() {
-		_, err := decodeEnvelope(firstCtx, "stall://nowhere", 0, time.Second, func(pid int) {
+		_, err := decodeEnvelope(firstCtx, "capture.wav", 0, time.Second, func(pid int) {
 			firstPid <- pid
 			app.noteProbeChild(pid)
 		}, app.clearProbeChild)
@@ -1901,7 +1901,7 @@ func TestAnEndedDecoderLeavesARunningOneRecorded(t *testing.T) {
 	secondDone := make(chan error, 1)
 	secondPid := make(chan int, 1)
 	go func() {
-		_, err := decodeEnvelope(secondCtx, "stall://nowhere", 0, time.Second, func(pid int) {
+		_, err := decodeEnvelope(secondCtx, "capture.wav", 0, time.Second, func(pid int) {
 			secondPid <- pid
 			app.noteProbeChild(pid)
 		}, app.clearProbeChild)

@@ -1,10 +1,9 @@
 // Design tokens for the desktop window.
 //
-// The base palette and the type scale still follow design/tokens.json (the web
-// client reads the same file), but the desktop now carries five switchable
-// theme packs and three type scales: the values below are the "midnight" pack at
-// the standard scale, and applyPalette/applyTextScale replace them at runtime.
-// Keep design/tokens.json and this file in step when the base pack changes.
+// midnightPalette and standardTypeScale are generated from design/tokens.json.
+// The package-level defaults and the first-run entries in themePacks and
+// typeScales refer to those generated values; applyPalette/applyTextScale replace
+// them at runtime when another pack or scale is selected.
 package main
 
 import (
@@ -17,40 +16,40 @@ import (
 // The ladder is deliberate: base, surface, raised, hover. Adjacent regions are
 // separated by that ladder and an 8 DIP gap, not by a hairline on everything.
 var (
-	colorBg         = ui.Hex("#13151a")
-	colorBgSoft     = ui.Hex("#1b1e24")
-	colorPanel      = ui.Hex("#1b1e24")
-	colorPanel2     = ui.Hex("#252932")
-	colorLine       = ui.Hex("#343a45")
-	colorLineSoft   = ui.Hex("#292e36")
-	colorText       = ui.Hex("#e6eaf0")
-	colorTextDim    = ui.Hex("#a1aab8")
-	colorDim        = ui.Hex("#858f9e")
-	colorAccent     = ui.Hex("#8bb5f5")
-	colorAccentText = ui.Hex("#0f1420")
-	colorAccentHi   = ui.Hex("#a2c6fa")
-	colorAccentDown = ui.Hex("#739dde")
-	colorSound      = ui.Hex("#ff79b0")
-	colorGood       = ui.Hex("#70c7a1")
-	colorWarn       = ui.Hex("#e4b66d")
-	colorBad        = ui.Hex("#ed818b")
-	colorAccentSoft = ui.RGBA(139, 181, 245, 0.16)
-	colorSoundSoft  = ui.RGBA(255, 121, 176, 0.16)
+	colorBg         = midnightPalette.bg
+	colorBgSoft     = midnightPalette.bgSoft
+	colorPanel      = midnightPalette.panel
+	colorPanel2     = midnightPalette.panel2
+	colorLine       = midnightPalette.line
+	colorLineSoft   = midnightPalette.lineSoft
+	colorText       = midnightPalette.text
+	colorTextDim    = midnightPalette.textDim
+	colorDim        = midnightPalette.dim
+	colorAccent     = midnightPalette.accent
+	colorAccentText = midnightPalette.accentText
+	colorAccentHi   = midnightPalette.accentHover
+	colorAccentDown = midnightPalette.accentPressed
+	colorSound      = midnightPalette.sound
+	colorGood       = midnightPalette.good
+	colorWarn       = midnightPalette.warn
+	colorBad        = midnightPalette.bad
+	colorAccentSoft = midnightPalette.accentSoft
+	colorSoundSoft  = midnightPalette.soundSoft
 	// The pointer states every control shares. Hover and pressed are part of a
 	// theme pack; the zero value keeps a window drawn before one applied usable.
-	colorHover        = ui.Hex("#2d333d")
-	colorPressed      = ui.Hex("#363e4a")
-	colorSelected     = ui.Hex("#273a51")
-	colorSelectedText = ui.Hex("#b3d0fa")
-	colorEnabled      = ui.Hex("#252f3d")
-	colorEnabledHover = ui.Hex("#304157")
-	colorEnabledPress = ui.Hex("#27364a")
-	colorSliderKnob   = ui.Hex("#dce4f0")
-	colorInput        = ui.Hex("#111318")
-	colorSegment      = ui.Hex("#303b4b")
+	colorHover        = midnightPalette.hover
+	colorPressed      = midnightPalette.pressed
+	colorSelected     = midnightPalette.selected
+	colorSelectedText = midnightPalette.selectedText
+	colorEnabled      = midnightPalette.enabled
+	colorEnabledHover = midnightPalette.enabledHover
+	colorEnabledPress = midnightPalette.enabledPressed
+	colorSliderKnob   = midnightPalette.sliderKnob
+	colorInput        = midnightPalette.input
+	colorSegment      = midnightPalette.segment
 	colorCheckEdge    = ui.Hex("#4b5563")
-	colorRow          = ui.Hex("#16191f")
-	colorRowEdge      = ui.Hex("#252a32")
+	colorRow          = midnightPalette.row
+	colorRowEdge      = midnightPalette.rowEdge
 	// Elevation is drawn with a shadow, never with a second border: cards sit
 	// one step above the base, floating tools and dialogs one step above cards.
 	shadowCard   = ui.RGBA(0, 0, 0, 0.18)
@@ -92,14 +91,14 @@ const (
 // scales; nothing else in the window hard-codes a font size. The steps are the
 // five the interface actually needs: title, heading, body, control, caption.
 var (
-	textMicro    float32 = 11
-	textCaption  float32 = 11
-	textSmall    float32 = 12
-	textBody     float32 = 13
-	textLarge    float32 = 14
-	textSubtitle float32 = 16
-	textTitle    float32 = 20
-	textDisplay  float32 = 24
+	textMicro    float32 = standardTypeScale.micro
+	textCaption  float32 = standardTypeScale.caption
+	textSmall    float32 = standardTypeScale.caption
+	textBody     float32 = standardTypeScale.body
+	textLarge    float32 = standardTypeScale.subtitle
+	textSubtitle float32 = standardTypeScale.subtitle
+	textTitle    float32 = standardTypeScale.title
+	textDisplay  float32 = standardTypeScale.display
 )
 
 // The three type scales. Micro is the smallest label still meant to be read,
@@ -111,7 +110,7 @@ type typeScale struct {
 
 var typeScales = []typeScale{
 	{name: "compact", micro: 11, caption: 12, body: 13, subtitle: 14, title: 16, display: 20},
-	{name: "standard", micro: 11, caption: 12, body: 13, subtitle: 16, title: 20, display: 24},
+	standardTypeScale,
 	{name: "large", micro: 13, caption: 14, body: 16, subtitle: 17, title: 20, display: 26},
 }
 
@@ -145,28 +144,7 @@ type palette struct {
 }
 
 var themePacks = []palette{
-	{
-		name: "midnight", label: "Midnight", labelZH: "午夜", dark: true,
-		bg: ui.Hex("#13151a"), bgSoft: ui.Hex("#1b1e24"),
-		panel: ui.Hex("#1b1e24"), panel2: ui.Hex("#252932"),
-		hover: ui.Hex("#2d333d"), pressed: ui.Hex("#363e4a"),
-		selected: ui.Hex("#273a51"), selectedText: ui.Hex("#b3d0fa"),
-		enabled:      ui.Hex("#252f3d"),
-		enabledHover: ui.Hex("#304157"), enabledPressed: ui.Hex("#27364a"),
-		sliderKnob: ui.Hex("#dce4f0"),
-		input:      ui.Hex("#111318"),
-		segment:    ui.Hex("#303b4b"),
-		row:        ui.Hex("#16191f"),
-		rowEdge:    ui.Hex("#252a32"),
-		line:       ui.Hex("#343a45"), lineSoft: ui.Hex("#292e36"),
-		text: ui.Hex("#e6eaf0"), textDim: ui.Hex("#a1aab8"), dim: ui.Hex("#858f9e"),
-		accent: ui.Hex("#8bb5f5"), accentText: ui.Hex("#101d30"),
-		accentHover: ui.Hex("#a2c6fa"), accentPressed: ui.Hex("#739dde"),
-		sound: ui.Hex("#e89abf"),
-		good:  ui.Hex("#70c7a1"), warn: ui.Hex("#e4b66d"), bad: ui.Hex("#ed818b"),
-		inverse: ui.Hex("#252932"), inverseText: ui.Hex("#e6eaf0"),
-		accentSoft: ui.RGBA(139, 181, 245, 0.16), soundSoft: ui.RGBA(232, 154, 191, 0.16),
-	},
+	midnightPalette,
 	{
 		name: "graphite", label: "Graphite", labelZH: "石墨", dark: true,
 		bg: ui.Hex("#121315"), bgSoft: ui.Hex("#16171a"),

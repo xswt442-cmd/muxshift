@@ -5,26 +5,33 @@ package filelock
 import (
 	"errors"
 	"os"
+	"sync"
 	"syscall"
 )
 
 // ErrLocked means another process holds the lock.
 var ErrLocked = errors.New("the file lock is held by another process")
 
+var errUnsafePath = errors.New("the file lock path is a link")
+
 // Lock is an exclusively held lock file. The kernel drops the lock when the
 // process ends, however it ends.
 type Lock struct {
+	mu   sync.Mutex
 	file *os.File
 }
 
 // Acquire takes the lock without waiting. With create false the file must exist.
 func Acquire(path string, create bool) (*Lock, error) {
-	flags := os.O_RDWR
+	flags := os.O_RDWR | syscall.O_NOFOLLOW
 	if create {
 		flags |= os.O_CREATE
 	}
 	file, err := os.OpenFile(path, flags, 0o600)
 	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, errUnsafePath
+		}
 		return nil, err
 	}
 	var lockErr error
@@ -45,7 +52,12 @@ func Acquire(path string, create bool) (*Lock, error) {
 }
 
 func (l *Lock) Close() error {
-	if l == nil || l.file == nil {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.file == nil {
 		return nil
 	}
 	err := l.file.Close()

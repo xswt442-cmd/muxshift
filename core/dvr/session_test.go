@@ -538,3 +538,122 @@ func TestSweepDoesNotFollowAJunction(t *testing.T) {
 		t.Fatalf("the sweep followed the junction: %v", err)
 	}
 }
+
+func TestSweepRejectsLinkedContentDirectories(t *testing.T) {
+	for _, sub := range []string{SegmentsName, RecordingsName} {
+		t.Run(sub, func(t *testing.T) {
+			root := t.TempDir()
+			sessionDir := makeStaleSession(t, root, "1234abcd1234abcd")
+			outside := filepath.Join(t.TempDir(), "outside")
+			if err := os.MkdirAll(outside, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			outsideFile := filepath.Join(outside, "keep.ts")
+			if err := os.WriteFile(outsideFile, []byte("outside"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			makeDirectoryLink(t, outside, filepath.Join(sessionDir, sub))
+
+			result, err := SweepSessions(root)
+			if err != nil {
+				t.Fatalf("sweep: %v", err)
+			}
+			if len(result.Removed) != 0 || len(result.Kept) != 1 {
+				t.Fatalf("sweep result = %+v, want the session kept", result)
+			}
+			if !strings.Contains(result.Kept[0].Reason, "linked content directory") {
+				t.Fatalf("kept reason = %q, want the link rejection", result.Kept[0].Reason)
+			}
+			if _, err := os.Stat(outsideFile); err != nil {
+				t.Fatalf("the sweep followed the content link: %v", err)
+			}
+		})
+	}
+}
+
+func TestSweepRemovesContentLinksWithoutFollowingThem(t *testing.T) {
+	root := t.TempDir()
+	sessionDir := makeStaleSession(t, root, "5678abcd5678abcd")
+	segments := filepath.Join(sessionDir, SegmentsName)
+	if err := os.MkdirAll(segments, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.MkdirAll(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outsideFile := filepath.Join(outside, "keep.ts")
+	if err := os.WriteFile(outsideFile, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	makeDirectoryLink(t, outside, filepath.Join(segments, "linked"))
+
+	result, err := SweepSessions(root)
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if len(result.Removed) != 1 || len(result.Kept) != 0 {
+		t.Fatalf("sweep result = %+v, want the stale session removed", result)
+	}
+	if _, err := os.Stat(sessionDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the stale session survived: %v", err)
+	}
+	if _, err := os.Stat(outsideFile); err != nil {
+		t.Fatalf("the sweep followed the entry link: %v", err)
+	}
+}
+
+func TestSweepAcceptsLinkedRootAncestor(t *testing.T) {
+	base := t.TempDir()
+	actualRoot := filepath.Join(base, "actual-cache")
+	if err := os.MkdirAll(actualRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	aliasRoot := filepath.Join(base, "cache-alias")
+	makeDirectoryLink(t, actualRoot, aliasRoot)
+	sessionDir := makeStaleSession(t, actualRoot, "9abcdef09abcdef0")
+
+	result, err := SweepSessions(aliasRoot)
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	want := filepath.Join(aliasRoot, filepath.Base(sessionDir))
+	if len(result.Removed) != 1 || !samePath(result.Removed[0], want) {
+		t.Fatalf("sweep result = %+v, want %s removed", result, want)
+	}
+	if _, err := os.Stat(sessionDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the stale session survived: %v", err)
+	}
+}
+
+func makeStaleSession(t *testing.T, root, id string) string {
+	t.Helper()
+	dir := filepath.Join(root, sessionPrefix+id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	record := marker{Version: markerVersion, App: markerApp, ID: id}
+	if err := writeMarker(filepath.Join(dir, MarkerName), record); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, lockName), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func makeDirectoryLink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err == nil {
+		return
+	}
+	if runtime.GOOS == "windows" {
+		cmd := exec.Command("cmd", "/c", "mklink", "/J", link, target)
+		if out, err := cmd.CombinedOutput(); err == nil {
+			return
+		} else {
+			t.Skipf("cannot create a directory link: %v %s", err, out)
+		}
+	}
+	t.Skip("cannot create a directory link")
+}

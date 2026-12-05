@@ -276,15 +276,38 @@ func (s *Session) releaseLock() error {
 // clearDirContents removes everything inside dir and leaves dir itself. A
 // missing dir is already clear.
 func clearDirContents(dir string) error {
-	entries, err := os.ReadDir(dir)
+	info, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
+	if info.Mode()&os.ModeSymlink != 0 || isLink(dir) {
+		return fmt.Errorf("refusing to clear linked content directory %q", dir)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("content path %q is not a directory", dir)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
 	for _, entry := range entries {
 		path := filepath.Join(dir, entry.Name())
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %v", entry.Name(), err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || isLink(path) {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("%s: %v", entry.Name(), err)
+			}
+			continue
+		}
 		if err := os.RemoveAll(path); err != nil {
 			return fmt.Errorf("%s: %v", entry.Name(), err)
 		}
@@ -490,16 +513,21 @@ func readMarker(path string) (marker, error) {
 // must sit in the same parent under the same name: a session directory that
 // points somewhere else is not this package's to delete.
 func confirmOwnDirectory(dir string) string {
+	parent, err := filepath.EvalSymlinks(filepath.Dir(dir))
+	if err != nil {
+		return "the parent directory cannot be resolved: " + err.Error()
+	}
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return "the entry cannot be resolved: " + err.Error()
 	}
+	expected := filepath.Join(parent, filepath.Base(dir))
 	// The two spellings are compared through their 8.3 form: on Windows a
 	// temporary directory can arrive as RUNNER~1 while resolution answers with
 	// runneradmin, and comparing the strings would call an ordinary directory a
 	// link. A junction or symlink still fails, because its short form names the
 	// place it leads to rather than itself.
-	if !samePath(shortForm(dir), shortForm(resolved)) {
+	if !samePath(shortForm(expected), shortForm(resolved)) {
 		return "the entry resolves to " + resolved + ", so it is not the directory it claims to be"
 	}
 	return ""

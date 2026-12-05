@@ -42,6 +42,7 @@ const STRINGS = {
     pairedUnreachable: "配对已保存 · 本机窗口无响应，请启动 MuxShift",
     notPaired: "尚未配对 · 请从 MuxShift 诊断页获取配对码",
     notPairedNew: "配对已失效 · 请从 MuxShift 诊断页获取新配对码",
+    restarted: "桌面端已重启 · 请从诊断页获取新配对码",
     parseBilibili: "解析并发送本直播间地址",
     parseTwitch: "解析并发送本频道地址",
     parseKick: "解析并发送本频道地址",
@@ -93,6 +94,7 @@ const STRINGS = {
     pairedUnreachable: "pairing saved · local window is not answering; start MuxShift",
     notPaired: "not paired · get a code from MuxShift Diagnostics",
     notPairedNew: "pairing expired · get a new code from MuxShift Diagnostics",
+    restarted: "the desktop restarted · get a new code from Diagnostics",
     parseBilibili: "Resolve and send this room's address",
     parseTwitch: "Resolve and send this channel's address",
     parseKick: "Resolve and send this channel's address",
@@ -306,12 +308,19 @@ function render(scanned) {
 function liveLabel(url) {
   let host;
   try { host = new URL(url).hostname; } catch { return ""; }
-  const matches = (known) => host === known || host.endsWith(`.${known}`);
-  if (host === "live.bilibili.com") return t("parseBilibili");
-  if (matches("twitch.tv")) return t("parseTwitch");
-  if (matches("kick.com")) return t("parseKick");
-  if (matches("youtube.com") || matches("youtu.be")) return t("parseYouTube");
-  return "";
+  const labels = {
+    "live.bilibili.com": "parseBilibili",
+    "twitch.tv": "parseTwitch",
+    "www.twitch.tv": "parseTwitch",
+    "m.twitch.tv": "parseTwitch",
+    "kick.com": "parseKick",
+    "www.kick.com": "parseKick",
+    "youtube.com": "parseYouTube",
+    "www.youtube.com": "parseYouTube",
+    "m.youtube.com": "parseYouTube",
+    "youtu.be": "parseYouTube",
+  };
+  return labels[host] ? t(labels[host]) : "";
 }
 
 function offer(reply) {
@@ -395,9 +404,10 @@ resolveButton.addEventListener("click", () => {
       finishHandoff();
       return;
     }
-    resolverNote.textContent = reply.unverified ? t("unverified") : reply.note || "";
+    const verified = reply.verified === true;
+    resolverNote.textContent = verified ? reply.note || "" : t("unverified");
     offer(reply);
-    if (reply.unverified) {
+    if (!verified) {
       setStatus(t("unverified"));
       finishHandoff();
       return;
@@ -415,6 +425,10 @@ function start() {
     if (pairEpoch !== epoch) return;
     if (chrome.runtime.lastError) {
       setPairLine(t("pairedUnreachable"));
+    } else if (reply?.restarted) {
+      pairEpoch++;
+      setPairLine(t("restarted"));
+      setStatus(t("expired"), "bad");
     } else if (reply?.paired && reply.reachable) {
       setPairLine(t("pairedWith"));
     } else if (reply?.paired) {

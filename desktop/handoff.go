@@ -205,7 +205,11 @@ func (h *handoffServer) health(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "use GET", http.StatusMethodNotAllowed)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"app": "muxshift"})
+	status := map[string]any{"app": "muxshift"}
+	if tokens := r.Header.Values("X-MuxShift-Handoff"); len(tokens) != 0 {
+		status["paired"] = len(tokens) == 1 && tokens[0] != "" && h.tokenMatches(tokens[0])
+	}
+	writeJSON(w, http.StatusOK, status)
 }
 
 func (h *handoffServer) tokenMatches(token string) bool {

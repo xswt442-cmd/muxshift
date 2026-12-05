@@ -16,7 +16,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -94,7 +96,13 @@ func importSource(address string) response {
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-MuxShift-Bridge", bridge.Token)
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: &http.Transport{Proxy: nil},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	reply, err := client.Do(request)
 	if err != nil {
 		return response{Reason: "the local service is not answering: " + err.Error()}
@@ -140,6 +148,13 @@ func loadBridge() (bridgeFile, error) {
 	}
 	if bridge.URL == "" || bridge.Token == "" {
 		return bridgeFile{}, fmt.Errorf("the bridge file %s is missing its address or token", path)
+	}
+	address, err := url.Parse(bridge.URL)
+	if err != nil || address.Scheme != "http" || address.User != nil || address.Hostname() == "" {
+		return bridgeFile{}, fmt.Errorf("the bridge file %s does not name a credential-free loopback HTTP address", path)
+	}
+	if ip := net.ParseIP(address.Hostname()); ip == nil || !ip.IsLoopback() {
+		return bridgeFile{}, fmt.Errorf("the bridge file %s does not name a loopback HTTP address", path)
 	}
 	return bridge, nil
 }

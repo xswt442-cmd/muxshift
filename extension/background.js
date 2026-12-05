@@ -46,6 +46,37 @@ async function activeTab() {
   return tab;
 }
 
+// validateResolvedMediaURL is the service-worker check applied to every address
+// returned by the page-world resolver before it may be sent automatically.
+function validateResolvedMediaURL(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname ||
+      parsed.username || parsed.password) return null;
+
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  if (!host || host === "localhost" || host.endsWith(".localhost")) return null;
+  if (isNumericHost(host)) return null;
+  if (!parsed.pathname.toLowerCase().endsWith(".m3u8")) return null;
+  return parsed;
+
+  // URL normalizes alternate IPv4 spellings before they arrive here. Rejecting
+  // every numeric host also covers loopback, private, link-local, and IPv6
+  // literals without making the resolver trust a particular range.
+  function isNumericHost(name) {
+    if (name.startsWith("[") || name.endsWith("]")) return true;
+    if (/^\d+$/.test(name) || /^0x[0-9a-f]+$/i.test(name)) return true;
+    const labels = name.split(".");
+    return labels.length === 4 &&
+      labels.every(label => /^\d{1,3}$/.test(label) && Number(label) <= 255);
+  }
+}
+
 // scan asks the active tab what media it is presenting. The injected function
 // only reads the document and the resource timings it already has; it does not
 // fetch anything, read cookies, or look at headers.
@@ -255,8 +286,7 @@ function pageMedia(action, ...args) {
     const SITES = [
       {
         name: "Bilibili",
-        hosts: ["live.bilibili.com"],
-        subdomains: false,
+        hostnames: ["live.bilibili.com"],
         missing: "This page does not name a live room, so there is no room to ask about.",
         subject: () => {
           const fromPath = (location.pathname.match(/^\/(?:blanc\/)?(\d+)/) || [])[1];
@@ -298,7 +328,7 @@ function pageMedia(action, ...args) {
       },
       {
         name: "Twitch",
-        hosts: ["twitch.tv"],
+        hostnames: ["twitch.tv", "www.twitch.tv", "m.twitch.tv"],
         missing: "This page is not a channel, so there is no stream to ask about.",
         subject: () => {
           const login = (location.pathname.match(/^\/([^/?#]+)/) || [])[1] || "";
@@ -344,7 +374,7 @@ function pageMedia(action, ...args) {
       },
       {
         name: "YouTube",
-        hosts: ["youtube.com", "youtu.be"],
+        hostnames: ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"],
         missing: "This page does not name a video, so there is nothing to ask about.",
         subject: () => {
           const [section, id] = location.pathname.split("/").filter(Boolean);
@@ -375,7 +405,7 @@ function pageMedia(action, ...args) {
       },
       {
         name: "Kick",
-        hosts: ["kick.com"],
+        hostnames: ["kick.com", "www.kick.com"],
         missing: "This page is not a channel, so there is no stream to ask about.",
         subject: () => {
           const slug = (location.pathname.match(/^\/([^/?#]+)/) || [])[1] || "";
@@ -392,8 +422,7 @@ function pageMedia(action, ...args) {
     ];
 
     const host = location.hostname;
-    const site = SITES.find((entry) => entry.hosts.some((known) =>
-      host === known || (entry.subdomains !== false && host.endsWith(`.${known}`))));
+    const site = SITES.find((entry) => entry.hostnames.includes(host));
     if (!site) {
       const names = SITES.map((entry) => entry.name);
       const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
@@ -557,14 +586,32 @@ async function status() {
   if (!handoff) {
     return { paired: false, reason: "this browser has not paired with a window yet" };
   }
+  let answer;
   try {
-    await pageMedia("fetch", `${FALLBACK_BASE}/health`, {
-      redirect: "error", credentials: "omit",
-    }, DESKTOP_TIMEOUT, response => {
+    answer = await pageMedia("fetch", `${FALLBACK_BASE}/health`, {
+      headers: { "X-MuxShift-Handoff": handoff.token },
+      redirect: "error",
+      credentials: "omit",
+    }, DESKTOP_TIMEOUT, async response => {
       if (!response.ok) throw new Error(`The window answered HTTP ${response.status}.`);
+      const health = await response.json();
+      if (health?.app !== "muxshift") throw new Error("The port did not answer as MuxShift.");
+      return health;
     });
   } catch (error) {
     return { paired: true, reachable: false, reason: "the window is not answering; is MuxShift running?" };
+  }
+  if (answer?.paired === false) {
+    const current = await stored();
+    if (current && current.token === handoff.token && current.address === handoff.address) {
+      await chrome.storage.local.remove("handoff");
+    }
+    return {
+      paired: false,
+      reachable: true,
+      restarted: true,
+      reason: "the desktop restarted; pair again with a new code",
+    };
   }
   return { paired: true, reachable: true, address: handoff.address };
 }
@@ -595,7 +642,14 @@ async function resolveLive(target) {
   const note = safeReason(found?.note);
   const address = pageMedia("address", found?.url);
   if (!address) return { note: note || "The page did not return a valid HTTP or HTTPS address." };
-  return { url: address.href, note, unverified: found?.unverified === true };
+  const checked = validateResolvedMediaURL(address.href);
+  const verified = found?.unverified !== true && checked !== null;
+  return {
+    url: address.href,
+    note,
+    verified,
+    unverified: !verified,
+  };
 }
 
 async function waitForPageResolver(result) {

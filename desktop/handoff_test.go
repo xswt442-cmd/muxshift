@@ -13,6 +13,32 @@ import (
 	"testing"
 )
 
+func TestHandoffHealthReportsPairedStateWithToken(t *testing.T) {
+	h := handoffServer{secret: "current-session"}
+	for _, tc := range []struct {
+		name  string
+		token []string
+		want  string
+	}{
+		{name: "legacy", want: `{"app":"muxshift"}`},
+		{name: "current", token: []string{h.secret}, want: `{"app":"muxshift","paired":true}`},
+		{name: "expired", token: []string{"previous-session"}, want: `{"app":"muxshift","paired":false}`},
+		{name: "empty", token: []string{""}, want: `{"app":"muxshift","paired":false}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/health", nil)
+			for _, token := range tc.token {
+				req.Header.Add("X-MuxShift-Handoff", token)
+			}
+			got := httptest.NewRecorder()
+			h.health(got, req)
+			if got.Code != http.StatusOK || strings.TrimSpace(got.Body.String()) != tc.want {
+				t.Fatalf("health = %d %q, want %s", got.Code, got.Body.String(), tc.want)
+			}
+		})
+	}
+}
+
 func TestHandoffPinnedOriginMatchesExtensionManifest(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "extension", "manifest.json"))
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io/fs"
@@ -21,9 +22,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/xswt442-cmd/muxshift/core"
 )
@@ -36,8 +39,11 @@ var assets embed.FS
 var mediaTypes = map[string]string{
 	".m3u8": "application/vnd.apple.mpegurl",
 	".ts":   "video/mp2t",
+	".m4s":  "video/iso.segment",
 	".mp4":  "video/mp4",
 }
+
+const expectedScheme = "http"
 
 // source is one media address the page can show, together with the Core tracks
 // that were registered for it.
@@ -242,6 +248,7 @@ func (s *sessionState) restoreSceneLocked(previous core.Scene) {
 func (s *sessionState) add(uri string) (srcView, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	uri = strings.TrimSpace(uri)
 	if err := checkImportAddress(uri); err != nil {
 		return srcView{}, err
 	}
@@ -298,7 +305,7 @@ func checkImportAddress(raw string) error {
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return fmt.Errorf("%w: only http and https addresses can be imported", core.ErrInvalid)
 	}
-	if parsed.Host == "" {
+	if parsed.Hostname() == "" {
 		return fmt.Errorf("%w: the address has no host", core.ErrInvalid)
 	}
 	if parsed.User != nil {
@@ -320,10 +327,48 @@ type bridgeFile struct {
 	Token string `json:"token"`
 }
 
-// mediaURL turns one address into the path the page asks this server for.
-func mediaURL(uri string) string {
-	name := strings.TrimPrefix(uri, "/media/")
-	return "/media/" + name
+// Server owns the HTTP listener and the bridge file published for it.
+type Server struct {
+	httpServer *http.Server
+	bridgePath string
+	closeOnce  sync.Once
+	closeErr   error
+}
+
+func newServer(handler http.Handler, bridgePath string) *Server {
+	return &Server{
+		httpServer: &http.Server{
+			Handler:           handler,
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       15 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
+		},
+		bridgePath: bridgePath,
+	}
+}
+
+func (s *Server) Serve(listener net.Listener) error {
+	return s.httpServer.Serve(listener)
+}
+
+// Close stops the listener and removes the bridge file this process published.
+func (s *Server) Close() error {
+	s.closeOnce.Do(func() {
+		serverErr := s.httpServer.Close()
+		if errors.Is(serverErr, http.ErrServerClosed) {
+			serverErr = nil
+		}
+		var bridgeErr error
+		if s.bridgePath != "" {
+			bridgeErr = os.Remove(s.bridgePath)
+			if errors.Is(bridgeErr, fs.ErrNotExist) {
+				bridgeErr = nil
+			}
+		}
+		s.closeErr = errors.Join(serverErr, bridgeErr)
+	})
+	return s.closeErr
 }
 
 // sourceURL is the address the page plays. An address this server owns stays a
@@ -331,10 +376,132 @@ func mediaURL(uri string) string {
 // is handed over untouched, because prefixing it would produce a nonsense URL
 // such as /media/http://host/...
 func sourceURL(uri string) string {
-	if strings.HasPrefix(uri, "/media/") {
-		return mediaURL(uri)
-	}
 	return uri
+}
+
+// newHandler builds the loopback-only HTTP surface shared by main and tests.
+func newHandler(pages fs.FS, state *sessionState, mediaRoot *os.Root, pageToken, bridgeToken string) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		http.FileServer(http.FS(pages)).ServeHTTP(w, r)
+	})
+	mux.HandleFunc("/api/session", func(w http.ResponseWriter, r *http.Request) {
+		if !authorized(r, pageToken) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		snapshot, err := state.snapshot()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, snapshot)
+	})
+	mux.HandleFunc("/api/scene", func(w http.ResponseWriter, r *http.Request) {
+		if !authorized(r, pageToken) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if !guardMutation(w, r, bridgeToken) {
+			return
+		}
+		var request changeScene
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&request); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		snapshot, err := state.change(request)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, snapshot)
+	})
+	mux.HandleFunc("/api/import", func(w http.ResponseWriter, r *http.Request) {
+		if !authorizedBridge(r, bridgeToken) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if !guardMutation(w, r, bridgeToken) {
+			return
+		}
+		var request importSource
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&request); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		added, err := state.add(request.URL)
+		if err != nil {
+			log.Printf("web: import %q refused: %v", redactAddress(request.URL), err)
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		log.Printf("web: imported %q as %s", redactAddress(added.URI), added.ID)
+		writeJSON(w, added)
+	})
+	mux.HandleFunc("/media/", func(w http.ResponseWriter, r *http.Request) {
+		if !authorized(r, pageToken) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		serveMedia(w, r, mediaRoot)
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !loopbackHost(r.Host) {
+			http.Error(w, "unexpected host", http.StatusForbidden)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// writeBridgeFile replaces bridge.json through a temporary file in the same
+// directory, so a reader sees either the old complete file or the new one.
+func writeBridgeFile(path string, bridge bridgeFile) error {
+	encoded, err := json.MarshalIndent(bridge, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(filepath.Dir(path), ".bridge-*.json")
+	if err != nil {
+		return err
+	}
+	tempPath := temp.Name()
+	defer os.Remove(tempPath)
+	if _, err := temp.Write(append(encoded, '\n')); err != nil {
+		temp.Close()
+		return err
+	}
+	if err := temp.Sync(); err != nil {
+		temp.Close()
+		return err
+	}
+	if err := temp.Chmod(0o600); err != nil {
+		temp.Close()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	var renameErr error
+	for attempt := 0; attempt < 10; attempt++ {
+		renameErr = os.Rename(tempPath, path)
+		if renameErr == nil {
+			return nil
+		}
+		if !errors.Is(renameErr, fs.ErrPermission) {
+			return renameErr
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return renameErr
 }
 
 func main() {
@@ -381,7 +548,7 @@ func main() {
 	// The bridge token is separate from the page token: it only ever lives in
 	// the file the native host reads, it is never handed to a page, and the
 	// import endpoint accepts it only as a request header, so a page cannot
-	// import by reusing the cookie it already holds.
+	// import by reusing its token.
 	bridgeBuffer := make([]byte, 24)
 	if _, err := rand.Read(bridgeBuffer); err != nil {
 		log.Fatalf("muxshift-web: %v", err)
@@ -392,112 +559,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("muxshift-web: %v", err)
 	}
-	mux := http.NewServeMux()
 	pages, err := fs.Sub(assets, ".")
 	if err != nil {
 		log.Fatalf("muxshift-web: %v", err)
 	}
-	// The page is served with the token in a cookie so the media elements and
-	// hls.js can fetch the stream without appending a query parameter to every
-	// playlist and segment.
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if authorized(r, tokenValue) {
-			http.SetCookie(w, &http.Cookie{
-				Name:     "muxshift_token",
-				Value:    tokenValue,
-				Path:     "/",
-				SameSite: http.SameSiteStrictMode,
-				HttpOnly: true,
-			})
-		}
-		http.FileServer(http.FS(pages)).ServeHTTP(w, r)
-	})
-	mux.HandleFunc("/api/session", func(w http.ResponseWriter, r *http.Request) {
-		if !authorized(r, tokenValue) {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-		if r.Method != http.MethodGet {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		snapshot, err := state.snapshot()
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		writeJSON(w, snapshot)
-	})
-	mux.HandleFunc("/api/scene", func(w http.ResponseWriter, r *http.Request) {
-		if !authorized(r, tokenValue) {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-		if !guardMutation(w, r) {
-			return
-		}
-		var request changeScene
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&request); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		snapshot, err := state.change(request)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		writeJSON(w, snapshot)
-	})
-	// /api/import lets the local bridge add one address the user chose in the
-	// browser extension. It takes the bridge token, which only the file under
-	// LOCALAPPDATA holds; the cookie a page uses never authorizes an import.
-	mux.HandleFunc("/api/import", func(w http.ResponseWriter, r *http.Request) {
-		if !authorizedBridge(r, bridgeToken) {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-		// The native host is not a browser and sends no Origin, so the check
-		// here is the token plus a JSON body; a web page still cannot reach it
-		// without both.
-		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
-			http.Error(w, "a JSON body is required", http.StatusUnsupportedMediaType)
-			return
-		}
-		var request importSource
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&request); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		added, err := state.add(request.URL)
-		if err != nil {
-			log.Printf("web: import %q refused: %v", redactAddress(request.URL), err)
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		log.Printf("web: imported %q as %s", redactAddress(added.URI), added.ID)
-		writeJSON(w, added)
-	})
-	mux.HandleFunc("/media/", func(w http.ResponseWriter, r *http.Request) {
-		if !authorized(r, tokenValue) {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-		serveMedia(w, r, mediaRootHandle)
-	})
-	// Every request must name a loopback host, so a name that resolves to this
-	// machine (DNS rebinding) cannot reach the session through a browser.
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !loopbackHost(r.Host) {
-			http.Error(w, "unexpected host", http.StatusForbidden)
-			return
-		}
-		mux.ServeHTTP(w, r)
-	})}
-	log.Printf("web: listening on http://%s/?token=%s", listener.Addr().String(), tokenValue)
+	handler := newHandler(pages, state, mediaRootHandle, tokenValue, bridgeToken)
 	// The native host looks for this file under LOCALAPPDATA by default, so the
 	// browser extension can reach the running session without the user copying
 	// an address or a token.
@@ -509,35 +575,39 @@ func main() {
 	}
 	if bridgePath != "" {
 		bridge := bridgeFile{URL: "http://" + listener.Addr().String(), Token: bridgeToken}
-		encoded, err := json.MarshalIndent(bridge, "", "  ")
-		if err != nil {
-			log.Fatalf("muxshift-web: %v", err)
-		}
-		if err := os.MkdirAll(filepath.Dir(bridgePath), 0o700); err != nil {
-			log.Fatalf("muxshift-web: %v", err)
-		}
-		if err := os.WriteFile(bridgePath, append(encoded, '\n'), 0o600); err != nil {
+		if err := writeBridgeFile(bridgePath, bridge); err != nil {
 			log.Fatalf("muxshift-web: %v", err)
 		}
 		log.Printf("web: bridge file written to %s", bridgePath)
 	}
-	if err := server.Serve(listener); err != nil {
-		log.Fatalf("muxshift-web: %v", err)
+	webServer := newServer(handler, bridgePath)
+	defer func() {
+		if err := webServer.Close(); err != nil {
+			log.Printf("web: close: %v", err)
+		}
+	}()
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
+	go func() {
+		<-interrupts
+		if err := webServer.Close(); err != nil {
+			log.Printf("web: close after interrupt: %v", err)
+		}
+	}()
+	log.Printf("web: listening on http://%s/?token=%s", listener.Addr().String(), tokenValue)
+	if err := webServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Printf("muxshift-web: %v", err)
 	}
 }
 
 // authorized compares the request token without leaking its length or content
-// through timing. The token may arrive as a query parameter, a header, or the
-// cookie the page sets, because media elements and hls.js cannot add headers.
+// through timing. The bootstrap address and native media elements use the query
+// parameter; page fetches and hls.js use the header. Cookies are not credentials.
 func authorized(r *http.Request, token string) bool {
 	got := r.URL.Query().Get("token")
 	if got == "" {
 		got = r.Header.Get("X-MuxShift-Token")
-	}
-	if got == "" {
-		if cookie, err := r.Cookie("muxshift_token"); err == nil {
-			got = cookie.Value
-		}
 	}
 	return subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1
 }
@@ -566,11 +636,10 @@ func redactAddress(raw string) string {
 	return parsed.String()
 }
 
-// guardMutation rejects a state change that did not come from this page. A
-// cookie travels with cross-site requests that a browser decides to send, so
-// the token alone is not enough: the Origin must be this very host, and the body
-// must be JSON, which a plain HTML form cannot produce.
-func guardMutation(w http.ResponseWriter, r *http.Request) bool {
+// guardMutation rejects a state change that did not come from this page. The
+// native host carries the private bridge token and sends no Origin. Every other
+// caller must send a JSON body and an Origin for the scheme and host we serve.
+func guardMutation(w http.ResponseWriter, r *http.Request, bridgeToken string) bool {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return false
@@ -579,12 +648,14 @@ func guardMutation(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "a JSON body is required", http.StatusUnsupportedMediaType)
 		return false
 	}
-	if origin := r.Header.Get("Origin"); origin != "" {
-		parsed, err := url.Parse(origin)
-		if err != nil || !strings.EqualFold(parsed.Host, r.Host) {
-			http.Error(w, "the request comes from another origin", http.StatusForbidden)
-			return false
-		}
+	if authorizedBridge(r, bridgeToken) {
+		return true
+	}
+	origin := r.Header.Get("Origin")
+	parsed, err := url.Parse(origin)
+	if origin == "" || err != nil || parsed.Scheme != expectedScheme || !strings.EqualFold(parsed.Host, r.Host) {
+		http.Error(w, "the request does not come from this page", http.StatusForbidden)
+		return false
 	}
 	return true
 }
@@ -604,7 +675,7 @@ func checkListenAddress(addr string) error {
 
 // loopbackHost reports whether a host string names this machine.
 func loopbackHost(host string) bool {
-	name := host
+	name := strings.Trim(host, "[]")
 	if split, _, err := net.SplitHostPort(host); err == nil {
 		name = split
 	}
@@ -625,6 +696,11 @@ func serveMedia(w http.ResponseWriter, r *http.Request, root *os.Root) {
 		http.NotFound(w, r)
 		return
 	}
+	kind, ok := mediaTypes[strings.ToLower(filepath.Ext(cleaned))]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
 	file, err := root.Open(cleaned)
 	if err != nil {
 		http.NotFound(w, r)
@@ -636,9 +712,8 @@ func serveMedia(w http.ResponseWriter, r *http.Request, root *os.Root) {
 		http.NotFound(w, r)
 		return
 	}
-	if kind, ok := mediaTypes[strings.ToLower(filepath.Ext(cleaned))]; ok {
-		w.Header().Set("Content-Type", kind)
-	}
+	w.Header().Set("Content-Type", kind)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 	http.ServeContent(w, r, "", info.ModTime(), file)
 }

@@ -5,13 +5,33 @@
 
 const params = new URLSearchParams(window.location.search);
 const bootstrapToken = params.get("token") || "";
-// The bootstrap address carries the token once. Everything after that rides on
-// the HttpOnly cookie the server set while serving this page, so the token does
-// not stay in the address bar, the history, or every request URL.
+// The bootstrap address carries the token once. The page keeps it in memory and
+// sends it as a header for API and hls.js requests.
 if (bootstrapToken) {
   params.delete("token");
   const cleaned = window.location.pathname + (params.toString() ? `?${params}` : "");
   window.history.replaceState(null, "", cleaned);
+}
+
+function localMediaAddress(raw) {
+  try {
+    const parsed = new URL(raw, window.location.origin);
+    if (parsed.origin === window.location.origin && parsed.pathname.startsWith("/media/")) {
+      return parsed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function mediaElementURL(raw) {
+  const parsed = localMediaAddress(raw);
+  if (!bootstrapToken || !parsed) {
+    return raw;
+  }
+  parsed.searchParams.set("token", bootstrapToken);
+  return parsed.href;
 }
 
 const el = {
@@ -66,7 +86,10 @@ const state = {
   peekOpacity: 0.6,
   offline: false,
   lastShown: "",
+  draggingVolume: false,
 };
+
+const maxHlsRetries = 3;
 
 document.addEventListener(
   "pointerdown",
@@ -94,12 +117,14 @@ function log(message, kind = "info") {
 }
 
 async function api(path, options = {}) {
-  // No token in the URL: the session cookie set on load authorizes these calls,
-  // and a cross-site page cannot read or write this session because the server
-  // checks the Origin and Host of every mutation.
+  const headers = new Headers(options.headers);
+  if (bootstrapToken) {
+    headers.set("X-MuxShift-Token", bootstrapToken);
+  }
   const response = await fetch(new URL(path, window.location.origin), {
-    credentials: "same-origin",
     ...options,
+    headers,
+    credentials: "omit",
   });
   if (!response.ok) {
     throw new Error(`${options.method || "GET"} ${path} failed: ${response.status} ${await response.text()}`);
@@ -165,7 +190,7 @@ function buildPlayer(source) {
   video.className = "player hidden";
   el.stageVideo.append(video);
 
-  const player = { source, video, hls: null, lastError: "" };
+  const player = { source, video, hls: null, lastError: "", retries: 0, retryTimer: null };
   video.addEventListener("error", () => {
     const code = video.error ? `${video.error.code} ${video.error.message}` : "unknown";
     player.lastError = `media element error ${code}`;
@@ -193,6 +218,11 @@ function buildPlayer(source) {
 function attachStream(player) {
   const source = player.source;
   player.lastError = "";
+  player.retries = 0;
+  if (player.retryTimer !== null) {
+    window.clearTimeout(player.retryTimer);
+    player.retryTimer = null;
+  }
   if (player.hls) {
     player.hls.destroy();
     player.hls = null;
@@ -205,7 +235,10 @@ function attachStream(player) {
       return;
     }
     if (!window.Hls.isSupported()) {
-      if (player.video.canPlayType("application/vnd.apple.mpegurl")) {
+      if (localMediaAddress(source.url)) {
+        player.lastError = "local HLS playback requires Media Source Extensions";
+        log(`${source.id}: ${player.lastError}`, "bad");
+      } else if (player.video.canPlayType("application/vnd.apple.mpegurl")) {
         player.video.src = source.url;
         log(`${source.id}: using the browser's own HLS support`);
       } else {
@@ -214,27 +247,56 @@ function attachStream(player) {
       }
       return;
     }
-    const hls = new window.Hls({ enableWorker: true, lowLatencyMode: false });
+    const hls = new window.Hls({
+      enableWorker: true,
+      lowLatencyMode: false,
+      xhrSetup: (xhr, url) => {
+        if (bootstrapToken && localMediaAddress(url)) {
+          xhr.setRequestHeader("X-MuxShift-Token", bootstrapToken);
+        }
+      },
+    });
     hls.loadSource(source.url);
     hls.attachMedia(player.video);
     hls.on(window.Hls.Events.ERROR, (_event, data) => {
       if (!data.fatal) {
         return;
       }
-      player.lastError = `hls.js ${data.type}/${data.details} (${data.reason || "no reason"})`;
+      const retryable = data.type === window.Hls.ErrorTypes.NETWORK_ERROR || data.type === window.Hls.ErrorTypes.MEDIA_ERROR;
+      const message = `hls.js ${data.type}/${data.details} (${data.reason || "no reason"})`;
+      if (retryable && player.retries < maxHlsRetries) {
+        if (player.retryTimer !== null) {
+          window.clearTimeout(player.retryTimer);
+        }
+        player.retries += 1;
+        const delay = 500 * 2 ** (player.retries - 1);
+        player.lastError = `${message}; retry ${player.retries}/${maxHlsRetries} in ${delay}ms`;
+        log(`${source.id}: ${player.lastError}`, "warn");
+        updateCards();
+        player.retryTimer = window.setTimeout(() => {
+          player.retryTimer = null;
+          if (player.hls !== hls) {
+            return;
+          }
+          player.lastError = "";
+          updateCards();
+          if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+            hls.startLoad();
+          } else {
+            hls.recoverMediaError();
+          }
+        }, delay);
+        return;
+      }
+      player.lastError = `${message}; ${retryable ? "retry limit reached" : "this error cannot be retried"}`;
       log(`${source.id}: ${player.lastError}`, "error");
       updateCards();
-      if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
-        hls.startLoad();
-      } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
-        hls.recoverMediaError();
-      }
     });
     player.hls = hls;
     log(`${source.id}: hls.js attached to ${shortURI(source.url)}`);
     return;
   }
-  player.video.src = source.url;
+  player.video.src = mediaElementURL(source.url);
   log(`${source.id}: media element opens ${shortURI(source.url)}`);
 }
 
@@ -338,7 +400,7 @@ function captureThumb(player) {
 }
 
 function updateCards() {
-  if (!state.session) {
+  if (!state.session || !state.session.sources) {
     return;
   }
   for (const source of state.session.sources) {
@@ -364,7 +426,7 @@ function updateCards() {
 }
 
 function shownID() {
-  if (!state.session) {
+  if (!state.session || !state.session.sources) {
     return "";
   }
   const shown = state.session.sources.find((source) => source.shown);
@@ -430,7 +492,7 @@ function clipInset() {
 }
 
 function applyScene() {
-  if (!state.session) {
+  if (!state.session || !state.session.sources) {
     return;
   }
   const shown = shownID();
@@ -467,7 +529,9 @@ function applyScene() {
   el.chipSession.textContent = `${state.session.sources.length} source${state.session.sources.length === 1 ? "" : "s"} · scene ${state.session.scene}`;
   el.mute.textContent = state.muted ? "unmute" : "mute";
   el.mute.classList.toggle("on", state.muted);
-  el.volume.value = String(state.volume);
+  if (!state.draggingVolume) {
+    el.volume.value = String(state.volume);
+  }
   el.volumeOut.textContent = state.volume.toFixed(2);
   el.seek.disabled = !shown;
 
@@ -559,6 +623,9 @@ function nudge(seconds) {
 }
 
 async function requestScene(videoID, audioID) {
+  if (!state.session || !state.session.sources) {
+    return;
+  }
   const payload = { video: videoID, audio: audioID, volume: state.volume, muted: state.muted };
   const updated = await api("/api/scene", {
     method: "POST",
@@ -572,12 +639,16 @@ async function requestScene(videoID, audioID) {
 }
 
 function adoptedScene(fresh) {
+  if (!fresh || !fresh.sources) {
+    return { video: "", audio: "", volume: state.volume, muted: state.muted };
+  }
   const shown = fresh.sources.find((source) => source.shown);
-  const heard = fresh.sources.find((source) => !source.muted) || fresh.sources[0];
+  const current = fresh.sources.find((source) => source.id === state.heard);
+  const heard = fresh.sources.find((source) => !source.muted) || current || fresh.sources.find((source) => source.volume > 0) || fresh.sources[0];
   return {
     video: shown ? shown.id : "",
     audio: heard ? heard.id : "",
-    volume: heard ? heard.volume : state.volume,
+    volume: heard && !state.draggingVolume ? heard.volume : state.volume,
     muted: heard ? heard.muted : state.muted,
   };
 }
@@ -591,6 +662,14 @@ async function refreshSession(force = false) {
       state.offline = true;
       el.chipConnection.hidden = false;
       log(`the session could not be read: ${error.message}`, "error");
+    }
+    return;
+  }
+  if (!fresh || !fresh.sources) {
+    if (!state.offline) {
+      state.offline = true;
+      el.chipConnection.hidden = false;
+      log("the session response has no sources", "error");
     }
     return;
   }
@@ -640,6 +719,12 @@ async function start() {
     el.status.classList.add("bad");
     return;
   }
+  if (!state.session || !state.session.sources) {
+    log("the session response has no sources", "error");
+    el.status.textContent = "the session response has no sources";
+    el.status.classList.add("bad");
+    return;
+  }
   const scene = adoptedScene(state.session);
   state.heard = scene.audio;
   state.volume = scene.volume;
@@ -682,6 +767,9 @@ el.back.addEventListener("click", () => nudge(-10));
 el.fwd.addEventListener("click", () => nudge(10));
 
 el.mute.addEventListener("click", () => {
+  if (!state.session || !state.session.sources) {
+    return;
+  }
   state.muted = !state.muted;
   applyScene();
   const video = shownID() || state.session.sources[0]?.id || "";
@@ -694,7 +782,20 @@ el.volume.addEventListener("input", () => {
   applyScene();
 });
 
+el.volume.addEventListener("pointerdown", () => {
+  state.draggingVolume = true;
+});
+el.volume.addEventListener("pointerup", () => {
+  state.draggingVolume = false;
+});
+el.volume.addEventListener("pointercancel", () => {
+  state.draggingVolume = false;
+});
 el.volume.addEventListener("change", () => {
+  state.draggingVolume = false;
+  if (!state.session || !state.session.sources) {
+    return;
+  }
   const video = shownID() || state.session.sources[0]?.id || "";
   requestScene(video, state.heard || video).catch((error) => log(error.message, "error"));
 });
@@ -728,6 +829,9 @@ el.seek.addEventListener("change", () => {
 el.peekToggle.addEventListener("click", () => {
   if (state.peek) {
     closePeek();
+    return;
+  }
+  if (!state.session || !state.session.sources) {
     return;
   }
   const candidate = state.session.sources.find((source) => !source.shown);
@@ -788,6 +892,9 @@ el.insetBar.addEventListener("pointermove", (event) => {
 el.insetBar.addEventListener("pointerup", () => {
   drag = null;
 });
+el.insetBar.addEventListener("pointercancel", () => {
+  drag = null;
+});
 
 window.addEventListener("resize", clipInset);
 
@@ -821,7 +928,7 @@ document.addEventListener("keydown", (event) => {
     el.peekToggle.click();
     return;
   }
-  if (/^[1-9]$/.test(event.key) && state.session) {
+  if (/^[1-9]$/.test(event.key) && state.session && state.session.sources) {
     const source = state.session.sources[Number(event.key) - 1];
     if (source) {
       requestScene(source.id, state.heard || source.id).catch((error) => log(error.message, "error"));

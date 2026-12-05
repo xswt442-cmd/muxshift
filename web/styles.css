@@ -759,11 +759,11 @@ input[type="range"] {
   white-space: nowrap;
 }
 
-#slot-picture .slot-value {
+#slot-picture.slot-value {
   color: var(--a);
 }
 
-#slot-sound .slot-value {
+#slot-sound.slot-value {
   color: var(--b);
 }
 

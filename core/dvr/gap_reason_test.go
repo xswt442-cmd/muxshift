@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xswt442-cmd/muxshift/core/hls"
 )
@@ -54,10 +55,13 @@ func TestAFetchedSegmentThatIsRefusedLeavesASafeGap(t *testing.T) {
 	}
 	segment := hls.Segment{
 		Sequence: 3,
+		Duration: 2 * time.Second,
 		URI:      server.URL + "/seg3.ts?token=TOP_SECRET_123",
 	}
 	if _, err := buffer.Add(context.Background(), server.Client(), segment); err == nil {
 		t.Fatal("a refused segment was stored")
+	} else if strings.Contains(err.Error(), "TOP_SECRET_123") || strings.Contains(err.Error(), "?token=") {
+		t.Fatalf("the returned error repeats the signed address: %v", err)
 	}
 	gaps := buffer.Gaps()
 	if len(gaps) != 1 {
@@ -71,5 +75,31 @@ func TestAFetchedSegmentThatIsRefusedLeavesASafeGap(t *testing.T) {
 	}
 	if !strings.Contains(asked, "token=TOP_SECRET_123") {
 		t.Fatalf("the server was asked for %q, want the signed address", asked)
+	}
+}
+
+func TestAddRedactsReturnedErrorAndPreservesItsCause(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("unused"))
+	}))
+	t.Cleanup(server.Close)
+	buffer, err := New(Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("new buffer: %v", err)
+	}
+	t.Cleanup(func() { _ = buffer.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	segment := hls.Segment{
+		Sequence: 4,
+		Duration: 2 * time.Second,
+		URI:      server.URL + "/seg4.ts?token=TOP_SECRET_123",
+	}
+	_, err = buffer.Add(ctx, server.Client(), segment)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("add error = %v, want it to preserve context.Canceled", err)
+	}
+	if strings.Contains(err.Error(), "TOP_SECRET_123") || strings.Contains(err.Error(), "?token=") {
+		t.Fatalf("the returned error keeps the signed address: %v", err)
 	}
 }

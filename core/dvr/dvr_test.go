@@ -3,10 +3,12 @@ package dvr
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -189,6 +191,325 @@ func TestMissingSegmentSplitsRanges(t *testing.T) {
 	}
 }
 
+func TestAddGapAfterFailureAndSkipDoesNotDoubleCount(t *testing.T) {
+	server := vodServer(t)
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("<html>not media</html>"))
+	}))
+	t.Cleanup(broken.Close)
+	buffer, err := New(Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("new buffer: %v", err)
+	}
+	t.Cleanup(func() { _ = buffer.Close() })
+	info := readPlaylist(t, server.URL+"/vod/index.m3u8")
+
+	if _, err := buffer.Add(context.Background(), server.Client(), info.Segments[0]); err != nil {
+		t.Fatalf("add first segment: %v", err)
+	}
+	failed := info.Segments[1]
+	failed.URI = broken.URL + "/seg1.ts"
+	if _, err := buffer.Add(context.Background(), broken.Client(), failed); !errors.Is(err, ErrNotPlayable) {
+		t.Fatalf("failed segment = %v, want ErrNotPlayable", err)
+	}
+
+	skipped := info.Segments[1]
+	skipped.Sequence = 2
+	skipped.ProgramDateTime = skipped.ProgramDateTime.Add(2 * time.Second)
+	if _, err := buffer.Add(context.Background(), server.Client(), skipped); err != nil {
+		t.Fatalf("add after failure and skip: %v", err)
+	}
+
+	gaps := buffer.Gaps()
+	if len(gaps) != 1 {
+		t.Fatalf("gaps = %v, want one accounting for the failure and skip", gaps)
+	}
+	if gaps[0].Start != 2*time.Second || gaps[0].End != 4*time.Second || !gaps[0].KnownLength {
+		t.Fatalf("gap = %s, want one measured 2s..4s gap", gaps[0])
+	}
+}
+
+func TestAddGapAfterFirstSegmentFailureIsNotDiscarded(t *testing.T) {
+	server := vodServer(t)
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "missing", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(broken.Close)
+	buffer, err := New(Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("new buffer: %v", err)
+	}
+	t.Cleanup(func() { _ = buffer.Close() })
+	info := readPlaylist(t, server.URL+"/vod/index.m3u8")
+
+	failed := info.Segments[0]
+	failed.URI = broken.URL + "/seg0.ts"
+	if _, err := buffer.Add(context.Background(), broken.Client(), failed); err == nil {
+		t.Fatal("the refused first segment was stored")
+	}
+	later := info.Segments[1]
+	later.Sequence = 1
+	if _, err := buffer.Add(context.Background(), server.Client(), later); err != nil {
+		t.Fatalf("add the later segment: %v", err)
+	}
+	if gaps := buffer.Gaps(); len(gaps) != 1 {
+		t.Fatalf("gaps after a failed first segment = %v, want the failure retained", gaps)
+	}
+}
+
+func TestFutureFailureDoesNotSplitWhenExpectedSequenceArrives(t *testing.T) {
+	server := vodServer(t)
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "future", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(broken.Close)
+	buffer, err := New(Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("new buffer: %v", err)
+	}
+	t.Cleanup(func() { _ = buffer.Close() })
+	info := readPlaylist(t, server.URL+"/vod/index.m3u8")
+
+	if _, err := buffer.Add(context.Background(), server.Client(), info.Segments[0]); err != nil {
+		t.Fatalf("add first segment: %v", err)
+	}
+	future := info.Segments[1]
+	future.Sequence = 2
+	future.URI = broken.URL + "/seg2.ts"
+	if _, err := buffer.Add(context.Background(), broken.Client(), future); err == nil {
+		t.Fatal("the future failed segment was stored")
+	}
+
+	expected := info.Segments[1]
+	expected.Sequence = 1
+	if _, err := buffer.Add(context.Background(), server.Client(), expected); err != nil {
+		t.Fatalf("add expected segment: %v", err)
+	}
+	ranges := buffer.Ranges()
+	if len(ranges) != 1 || ranges[0].Start != 0 || ranges[0].End != 4*time.Second {
+		t.Fatalf("ranges after expected sequence = %v, want one contiguous 0s..4s range", ranges)
+	}
+	gaps := buffer.Gaps()
+	if len(gaps) != 1 || gaps[0].Start != 4*time.Second {
+		t.Fatalf("gaps after expected sequence = %v, want the future failure moved to 4s", gaps)
+	}
+
+	retried := info.Segments[1]
+	retried.Sequence = 2
+	if _, err := buffer.Add(context.Background(), server.Client(), retried); err != nil {
+		t.Fatalf("retry future segment: %v", err)
+	}
+	if gaps := buffer.Gaps(); len(gaps) != 0 {
+		t.Fatalf("gaps after retrying the future segment = %v, want none", gaps)
+	}
+	if ranges := buffer.Ranges(); len(ranges) != 1 || ranges[0].Start != 0 || ranges[0].End != 6*time.Second {
+		t.Fatalf("ranges after retrying the future segment = %v, want one 0s..6s range", ranges)
+	}
+}
+
+func TestSuccessfulRetryAboveExpectedStillRecordsTheSkip(t *testing.T) {
+	server := vodServer(t)
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "retry later", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(broken.Close)
+	buffer, err := New(Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("new buffer: %v", err)
+	}
+	t.Cleanup(func() { _ = buffer.Close() })
+	info := readPlaylist(t, server.URL+"/vod/index.m3u8")
+
+	if _, err := buffer.Add(context.Background(), server.Client(), info.Segments[0]); err != nil {
+		t.Fatalf("add first segment: %v", err)
+	}
+	later := info.Segments[1]
+	later.Sequence = 3
+	failing := later
+	failing.URI = broken.URL + "/seg3.ts"
+	if _, err := buffer.Add(context.Background(), broken.Client(), failing); err == nil {
+		t.Fatal("the later failed segment was stored")
+	}
+	if _, err := buffer.Add(context.Background(), server.Client(), later); err != nil {
+		t.Fatalf("retry the later segment: %v", err)
+	}
+	gaps := buffer.Gaps()
+	if len(gaps) != 1 {
+		t.Fatalf("gaps after retrying sequence 3 = %v, want the skipped media", gaps)
+	}
+	if !strings.Contains(gaps[0].Reason, "playlist skipped from segment 0 to 3") {
+		t.Fatalf("gap reason = %q, want the real sequence skip", gaps[0].Reason)
+	}
+	if ranges := buffer.Ranges(); len(ranges) != 2 {
+		t.Fatalf("ranges after retrying sequence 3 = %v, want a split", ranges)
+	}
+}
+
+func TestLateFailureForStoredSequenceDoesNotCreateGap(t *testing.T) {
+	server := vodServer(t)
+	started := make(chan struct{})
+	finish := make(chan struct{})
+	slowFailure := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-finish
+		http.Error(w, "late failure", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(slowFailure.Close)
+	buffer, err := New(Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("new buffer: %v", err)
+	}
+	t.Cleanup(func() { _ = buffer.Close() })
+	info := readPlaylist(t, server.URL+"/vod/index.m3u8")
+	segment := info.Segments[0]
+	failing := segment
+	failing.URI = slowFailure.URL + "/seg0.ts"
+	failed := make(chan error, 1)
+	go func() {
+		_, err := buffer.Add(context.Background(), slowFailure.Client(), failing)
+		failed <- err
+	}()
+	<-started
+	if _, err := buffer.Add(context.Background(), server.Client(), segment); err != nil {
+		t.Fatalf("store the same sequence first: %v", err)
+	}
+	close(finish)
+	if err := <-failed; err == nil {
+		t.Fatal("the delayed failure reported success")
+	}
+	if gaps := buffer.Gaps(); len(gaps) != 0 {
+		t.Fatalf("a late failure for a stored sequence created gaps: %v", gaps)
+	}
+}
+
+func TestInflightFailureAfterCloseDoesNotCreateGap(t *testing.T) {
+	started := make(chan struct{})
+	finish := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-finish
+		http.Error(w, "closed", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	buffer, err := New(Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("new buffer: %v", err)
+	}
+	segment := hls.Segment{Sequence: 0, Duration: 2 * time.Second, URI: server.URL + "/seg0.ts"}
+	result := make(chan error, 1)
+	go func() {
+		_, err := buffer.Add(context.Background(), server.Client(), segment)
+		result <- err
+	}()
+	<-started
+	if err := buffer.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	close(finish)
+	if err := <-result; err == nil {
+		t.Fatal("the in-flight request reported success after close")
+	}
+	if gaps := buffer.Gaps(); len(gaps) != 0 {
+		t.Fatalf("an in-flight failure after close created gaps: %v", gaps)
+	}
+}
+
+func TestAddRetrySameSequenceDoesNotFabricateGap(t *testing.T) {
+	server := vodServer(t)
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "retry", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(broken.Close)
+	buffer, err := New(Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("new buffer: %v", err)
+	}
+	t.Cleanup(func() { _ = buffer.Close() })
+	info := readPlaylist(t, server.URL+"/vod/index.m3u8")
+
+	if _, err := buffer.Add(context.Background(), server.Client(), info.Segments[0]); err != nil {
+		t.Fatalf("add first segment: %v", err)
+	}
+	failed := info.Segments[1]
+	failed.URI = broken.URL + "/seg1.ts"
+	if _, err := buffer.Add(context.Background(), broken.Client(), failed); err == nil {
+		t.Fatal("the refused segment was stored")
+	}
+	if gaps := buffer.Gaps(); len(gaps) != 1 {
+		t.Fatalf("gaps after the failure = %v, want one open gap", gaps)
+	}
+
+	if _, err := buffer.Add(context.Background(), server.Client(), info.Segments[1]); err != nil {
+		t.Fatalf("retry the same sequence: %v", err)
+	}
+	if gaps := buffer.Gaps(); len(gaps) != 0 {
+		t.Fatalf("gaps after the successful retry = %v, want none", gaps)
+	}
+	ranges := buffer.Ranges()
+	if len(ranges) != 1 || ranges[0].Start != 0 || ranges[0].End != 4*time.Second {
+		t.Fatalf("ranges after the successful retry = %v, want one 0s..4s range", ranges)
+	}
+}
+
+func TestAddRejectsDuplicateSequenceNonPositiveDurationAndNilClient(t *testing.T) {
+	server := vodServer(t)
+	buffer, err := New(Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("new buffer: %v", err)
+	}
+	t.Cleanup(func() { _ = buffer.Close() })
+	info := readPlaylist(t, server.URL+"/vod/index.m3u8")
+	first, err := buffer.Add(context.Background(), server.Client(), info.Segments[0])
+	if err != nil {
+		t.Fatalf("add first segment: %v", err)
+	}
+	bytesBefore := buffer.Bytes()
+	fileBefore := readFile(t, first.Path)
+
+	if _, err := buffer.Add(context.Background(), server.Client(), info.Segments[0]); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("duplicate sequence = %v, want ErrInvalid", err)
+	}
+	if got := buffer.Bytes(); got != bytesBefore {
+		t.Fatalf("bytes after duplicate = %d, want %d", got, bytesBefore)
+	}
+	if got := readFile(t, first.Path); string(got) != string(fileBefore) {
+		t.Fatal("a duplicate sequence rewrote the stored file")
+	}
+
+	badDuration := info.Segments[1]
+	badDuration.Duration = 0
+	if _, err := buffer.Add(context.Background(), server.Client(), badDuration); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("zero duration = %v, want ErrInvalid", err)
+	}
+	if _, err := buffer.Add(context.Background(), nil, info.Segments[1]); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("nil client = %v, want ErrInvalid", err)
+	}
+	if segments := buffer.Segments(); len(segments) != 1 {
+		t.Fatalf("stored segments = %v, want only the first", segments)
+	}
+}
+
+func TestMaxSequenceCannotReenterAfterEviction(t *testing.T) {
+	server := vodServer(t)
+	buffer, err := New(Options{Dir: t.TempDir(), MaxBytes: 1})
+	if err != nil {
+		t.Fatalf("new buffer: %v", err)
+	}
+	t.Cleanup(func() { _ = buffer.Close() })
+	info := readPlaylist(t, server.URL+"/vod/index.m3u8")
+	segment := info.Segments[0]
+	segment.Sequence = math.MaxInt
+	if _, err := buffer.Add(context.Background(), server.Client(), segment); err != nil {
+		t.Fatalf("add max sequence: %v", err)
+	}
+	if removed := buffer.Evict(func(Segment) bool { return false }); len(removed) != 1 {
+		t.Fatalf("removed = %v, want the max-sequence segment", removed)
+	}
+	if _, err := buffer.Add(context.Background(), server.Client(), segment); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("evicted max sequence re-entered with %v, want ErrInvalid", err)
+	}
+}
+
 func TestEvictKeepsProtectedSegments(t *testing.T) {
 	server := vodServer(t)
 	dir := t.TempDir()
@@ -226,6 +547,27 @@ func TestEvictKeepsProtectedSegments(t *testing.T) {
 	}
 	if buffer.Bytes() != remaining[0].Bytes {
 		t.Fatalf("bytes = %d, want %d", buffer.Bytes(), remaining[0].Bytes)
+	}
+}
+
+func TestRecordAtZeroFailsWhenEvicted(t *testing.T) {
+	buffer, err := New(Options{Dir: t.TempDir(), MaxBytes: 1})
+	if err != nil {
+		t.Fatalf("new buffer: %v", err)
+	}
+	t.Cleanup(func() { _ = buffer.Close() })
+	addFixture(t, buffer)
+	if removed := buffer.Evict(func(segment Segment) bool {
+		return segment.Sequence != 0
+	}); len(removed) != 1 || removed[0] != 0 {
+		t.Fatalf("removed = %v, want segment 0", removed)
+	}
+
+	if _, err := buffer.Locate(0); !errors.Is(err, ErrNoRange) {
+		t.Fatalf("Locate(0) after eviction = %v, want ErrNoRange", err)
+	}
+	if _, err := buffer.Record(0); !errors.Is(err, ErrNoRange) {
+		t.Fatalf("Record(0) after eviction = %v, want ErrNoRange", err)
 	}
 }
 
@@ -449,6 +791,7 @@ func TestBufferIdentityAndEpoch(t *testing.T) {
 	}
 
 	jump := info.Segments[len(info.Segments)-1]
+	jump.Sequence = info.Segments[len(info.Segments)-1].Sequence + 1
 	jump.Discontinuity = true
 	if _, err := first.Add(context.Background(), server.Client(), jump); err != nil {
 		t.Fatalf("add segment after the jump: %v", err)
@@ -505,6 +848,7 @@ func TestBufferIdentityAndEpoch(t *testing.T) {
 func TestOldestSegmentKeepsItsOwnEpoch(t *testing.T) {
 	buffer, server, info := recBuffer(t, "source-4")
 	jump := info.Segments[len(info.Segments)-1]
+	jump.Sequence = info.Segments[len(info.Segments)-1].Sequence + 1
 	jump.Discontinuity = true
 	if _, err := buffer.Add(context.Background(), server.Client(), jump); err != nil {
 		t.Fatalf("add segment after the jump: %v", err)

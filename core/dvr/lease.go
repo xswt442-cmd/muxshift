@@ -80,18 +80,18 @@ func (b *Buffer) release(id string) error {
 		if b.recordings[i].refs > 0 {
 			b.recordings[i].refs--
 		}
+		var removeErr error
 		if b.recordings[i].refs == 0 && b.closed && !b.recordings[i].gone {
 			b.removeRecordingLocked(i)
-			// The buffer was closed while this file was leased, so the directory
-			// removal it skipped happens here, once nothing the buffer owns is
-			// left on disk.
-			if b.lastRemoveErr == nil && b.dirOwned && b.emptyLocked() {
-				if err := os.RemoveAll(b.opts.Dir); err != nil {
-					b.lastRemoveErr = fmt.Errorf("remove the buffer directory: %w", err)
-				}
+			if !b.recordings[i].gone {
+				removeErr = b.lastRemoveErr
 			}
 		}
-		return b.lastRemoveErr
+		if err := b.removeOwnedDirsLocked(); err != nil && removeErr == nil {
+			removeErr = err
+			b.lastRemoveErr = err
+		}
+		return removeErr
 	}
 	return nil
 }
@@ -114,7 +114,7 @@ func (b *Buffer) removeRecordingLocked(index int) {
 	}
 	rec.gone = true
 	b.recordingBytes -= rec.Size
-	if rec.Size < 0 {
+	if b.recordingBytes < 0 {
 		b.recordingBytes = 0
 	}
 	b.lastRemoveErr = nil
@@ -183,13 +183,31 @@ func (b *Buffer) RetryCleanup() []string {
 	b.pendingCleanup = left
 	if len(left) == 0 {
 		b.lastRemoveErr = nil
-		// Nothing the buffer owns is left, so a directory it created itself can
-		// go now even though the close that failed had to keep it.
-		if b.dirOwned && b.emptyLocked() {
-			_ = os.RemoveAll(b.opts.Dir)
+		if err := b.removeOwnedDirsLocked(); err != nil {
+			b.lastRemoveErr = err
 		}
 	}
 	return append([]string(nil), left...)
+}
+
+// removeOwnedDirsLocked removes directories this buffer created once no segment,
+// recording or pending cleanup belongs to it. The caller holds the lock.
+func (b *Buffer) removeOwnedDirsLocked() error {
+	if !b.emptyLocked() {
+		return nil
+	}
+	var first error
+	if b.dirOwned {
+		if err := os.RemoveAll(b.opts.Dir); err != nil {
+			first = fmt.Errorf("remove the buffer directory: %w", err)
+		}
+	}
+	if b.recordingsOwned {
+		if err := os.RemoveAll(b.opts.RecordingsDir); err != nil && first == nil {
+			first = fmt.Errorf("remove the recordings directory: %w", err)
+		}
+	}
+	return first
 }
 
 // recordingAtLocked finds a recording by the file it published. The caller holds

@@ -188,18 +188,16 @@ type Buffer struct {
 	gaps     []Gap
 	bytes    int64
 	next     time.Duration
-	expected int
+	expected uint64
 	seen     bool
 
-	pending  *Gap
-	closed   bool
-	dirOwned bool
+	pending         *Gap
+	pendingFailures map[int]string
+	closed          bool
+	dirOwned        bool
 	// recordingsOwned says this buffer created RecordingsDir, so only then does
 	// Close remove it. A shared recordings directory belongs to the session.
 	recordingsOwned bool
-	// cuts counts recordings so two cuts in the same nanosecond still get
-	// different names; recordings lists the published files, which Close keeps
-	// while a lease holds them.
 	// cuts counts recordings so two cuts in the same nanosecond still get
 	// different names; recordings lists the published files, which Close keeps
 	// while a lease holds them.
@@ -291,28 +289,38 @@ func (b *Buffer) Epoch() uint64 {
 // buffer records a gap with the reason and returns the error, so the window
 // never claims more than it can replay.
 func (b *Buffer) Add(ctx context.Context, client *http.Client, segment hls.Segment) (Segment, error) {
-	if client == nil {
-		client = http.DefaultClient
-	}
 	b.mu.Lock()
 	closed := b.closed
+	duplicate := segment.Sequence >= 0 && b.storedSequenceLocked(segment.Sequence)
 	b.mu.Unlock()
 	if closed {
 		return Segment{}, fmt.Errorf("add segment %d: %w", segment.Sequence, core.ErrClosed)
 	}
+	if segment.Sequence < 0 {
+		return Segment{}, fmt.Errorf("%w: segment sequence cannot be negative", core.ErrInvalid)
+	}
+	if client == nil {
+		return Segment{}, fmt.Errorf("%w: http client is required", core.ErrInvalid)
+	}
+	if segment.Duration <= 0 {
+		return Segment{}, fmt.Errorf("%w: segment %d has a non-positive duration", core.ErrInvalid, segment.Sequence)
+	}
+	if duplicate {
+		return Segment{}, duplicateSegmentError(segment.Sequence)
+	}
 	if err := checkSegmentURI(segment.URI); err != nil {
 		b.noteGap(segment, err)
-		return Segment{}, err
+		return Segment{}, redactedAddError(segment.Sequence, err)
 	}
 
 	body, err := fetchSegment(ctx, client, segment.URI)
 	if err != nil {
 		b.noteGap(segment, err)
-		return Segment{}, err
+		return Segment{}, redactedAddError(segment.Sequence, err)
 	}
 	if err := validateTransportStream(body); err != nil {
 		b.noteGap(segment, err)
-		return Segment{}, err
+		return Segment{}, redactedAddError(segment.Sequence, err)
 	}
 
 	b.mu.Lock()
@@ -320,46 +328,18 @@ func (b *Buffer) Add(ctx context.Context, client *http.Client, segment hls.Segme
 	if b.closed {
 		return Segment{}, fmt.Errorf("add segment %d: %w", segment.Sequence, core.ErrClosed)
 	}
+	if b.storedSequenceLocked(segment.Sequence) {
+		return Segment{}, duplicateSegmentError(segment.Sequence)
+	}
 
 	path := filepath.Join(b.opts.Dir, fmt.Sprintf("seg-%08d.ts", segment.Sequence))
 	if err := os.WriteFile(path, body, 0o644); err != nil {
-		b.recordGap(fmt.Errorf("write segment %d: %v", segment.Sequence, err))
+		b.recordSegmentGapLocked(segment.Sequence, fmt.Errorf("write segment %d: %v", segment.Sequence, err))
 		return Segment{}, fmt.Errorf("%w: %v", ErrNoSpace, err)
 	}
 
+	split := b.prepareIncomingLocked(segment)
 	start := b.next
-	split := false
-	// A failed download left an open gap; this segment is what comes after it.
-	if b.pending != nil {
-		b.closePending(segment)
-		start = b.next
-		split = true
-	}
-	if b.seen && segment.Sequence != b.expected {
-		// The playlist skipped forward: the media between the last stored
-		// segment and this one is not in the buffer. Its length is measured from
-		// the playlist timestamps when both sides state one.
-		gapStart := b.next
-		gapEnd := gapStart
-		known := false
-		if last := b.last(); last != nil && last.HasProgramDateTime && segment.HasProgramDateTime {
-			if length := segment.ProgramDateTime.Sub(last.ProgramDateTime) - last.Duration; length >= 0 {
-				gapEnd = gapStart + length
-				known = true
-			}
-		}
-		b.gaps = append(b.gaps, Gap{
-			Start:       gapStart,
-			End:         gapEnd,
-			KnownLength: known,
-			Reason:      fmt.Sprintf("playlist skipped from segment %d to %d", b.expected-1, segment.Sequence),
-		})
-		if known {
-			b.next = gapEnd
-		}
-		start = b.next
-		split = true
-	}
 	if b.seen && segment.Discontinuity {
 		// The playlist says this segment's timestamps do not follow the
 		// previous one, so the two cannot share a replayable range. The media
@@ -384,8 +364,11 @@ func (b *Buffer) Add(ctx context.Context, client *http.Client, segment hls.Segme
 	b.segments = append(b.segments, stored)
 	b.bytes += stored.Bytes
 	b.next = stored.End
-	b.expected = segment.Sequence + 1
+	b.expected = uint64(segment.Sequence) + 1
 	b.seen = true
+	if len(b.pendingFailures) > 0 {
+		b.setPendingGapLocked()
+	}
 	return stored, nil
 }
 
@@ -395,43 +378,131 @@ func (b *Buffer) Add(ctx context.Context, client *http.Client, segment hls.Segme
 func (b *Buffer) noteGap(segment hls.Segment, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.recordGap(fmt.Errorf("segment %d: %v", segment.Sequence, err))
-	b.expected = segment.Sequence + 1
+	if b.closed || segment.Sequence < 0 || b.storedSequenceLocked(segment.Sequence) {
+		return
+	}
+	b.recordSegmentGapLocked(segment.Sequence, fmt.Errorf("segment %d: %v", segment.Sequence, err))
 }
 
-// recordGap appends a gap, merging it into an open one that has no measured end
-// yet. The caller holds the lock.
+// recordSegmentGapLocked appends or extends the open gap for one failed
+// sequence. The caller holds the lock.
 //
 // The reason is kept, the address that produced it is not: a signed segment
 // carries its token in the query, and an HTTP client quotes the address it could
 // not fetch, so a stored reason would otherwise repeat the secret in every
 // window that shows a gap and every log line that prints one.
-func (b *Buffer) recordGap(err error) {
+func (b *Buffer) recordSegmentGapLocked(sequence int, err error) {
 	reason := hls.Redact(err.Error())
-	if b.pending != nil {
-		b.pending.Reason += "; " + reason
-		return
+	if b.pendingFailures == nil {
+		b.pendingFailures = make(map[int]string)
 	}
-	gap := Gap{Start: b.next, End: b.next, Reason: reason}
-	b.gaps = append(b.gaps, gap)
-	b.pending = &b.gaps[len(b.gaps)-1]
+	if previous := b.pendingFailures[sequence]; previous != "" {
+		reason = previous + "; " + reason
+	}
+	b.pendingFailures[sequence] = reason
+	b.setPendingGapLocked()
 }
 
-// closePending measures the open gap from the playlist timestamps of the last
-// stored segment and the incoming one, so a rejection reports a length instead
-// of a point. The caller holds the lock.
-func (b *Buffer) closePending(next hls.Segment) {
-	if b.pending == nil {
-		return
+// setPendingGapLocked places the open gap at the current clock and rebuilds its
+// reason from the failed sequences still unresolved. The caller holds the lock.
+func (b *Buffer) setPendingGapLocked() {
+	reasons := make([]string, 0, len(b.pendingFailures))
+	sequences := make([]int, 0, len(b.pendingFailures))
+	for sequence := range b.pendingFailures {
+		sequences = append(sequences, sequence)
 	}
+	sort.Ints(sequences)
+	for _, sequence := range sequences {
+		reasons = append(reasons, b.pendingFailures[sequence])
+	}
+	if b.pending == nil {
+		gap := Gap{Start: b.next, End: b.next}
+		b.gaps = append(b.gaps, gap)
+		b.pending = &b.gaps[len(b.gaps)-1]
+	}
+	b.pending.Start = b.next
+	b.pending.End = b.next
+	b.pending.KnownLength = false
+	b.pending.Reason = strings.Join(reasons, "; ")
+}
+
+// prepareIncomingLocked closes only the missing media before an incoming
+// segment. Failures at later sequence numbers stay open and move after the
+// incoming segment once it is stored. The caller holds the lock.
+func (b *Buffer) prepareIncomingLocked(segment hls.Segment) bool {
+	sequence := segment.Sequence
+	delete(b.pendingFailures, sequence)
+	earlier := b.takeEarlierFailuresLocked(sequence)
+	if b.seen && uint64(sequence) > b.expected {
+		earlier = append(earlier, fmt.Sprintf("playlist skipped from segment %d to %d", b.expected-1, sequence))
+	}
+	if len(earlier) == 0 {
+		if len(b.pendingFailures) == 0 {
+			b.discardPendingLocked()
+		}
+		return false
+	}
+	b.closeGapBeforeLocked(segment, strings.Join(earlier, "; "))
+	return true
+}
+
+// takeEarlierFailuresLocked removes and returns failures for sequences before
+// the incoming segment. Later failures remain in the open set.
+func (b *Buffer) takeEarlierFailuresLocked(sequence int) []string {
+	type failedReason struct {
+		sequence int
+		reason   string
+	}
+	var earlier []failedReason
+	for failed, reason := range b.pendingFailures {
+		if failed < sequence {
+			earlier = append(earlier, failedReason{sequence: failed, reason: reason})
+			delete(b.pendingFailures, failed)
+		}
+	}
+	sort.Slice(earlier, func(i, j int) bool {
+		return earlier[i].sequence < earlier[j].sequence
+	})
+	reasons := make([]string, 0, len(earlier))
+	for _, failed := range earlier {
+		reasons = append(reasons, failed.reason)
+	}
+	return reasons
+}
+
+// closeGapBeforeLocked measures and closes the gap in front of next. It leaves
+// later failed sequences in pendingFailures. The caller holds the lock.
+func (b *Buffer) closeGapBeforeLocked(next hls.Segment, reason string) {
+	hadFailure := b.pending != nil
+	if b.pending == nil {
+		gap := Gap{Start: b.next, End: b.next}
+		b.gaps = append(b.gaps, gap)
+		b.pending = &b.gaps[len(b.gaps)-1]
+	}
+	b.pending.Reason = reason
 	if last := b.last(); last != nil && last.HasProgramDateTime && next.HasProgramDateTime {
-		if length := next.ProgramDateTime.Sub(last.ProgramDateTime) - last.Duration; length > 0 {
-			b.pending.End = b.next + length
-			b.pending.KnownLength = true
-			b.next = b.pending.End
+		if length, ok := subTime(next.ProgramDateTime.Sub(last.ProgramDateTime), last.Duration); ok && (length > 0 || length == 0 && !hadFailure) {
+			if end, ok := addTime(b.next, length); ok {
+				b.pending.End = end
+				b.pending.KnownLength = true
+				b.next = end
+			}
 		}
 	}
 	b.pending = nil
+}
+
+// discardPendingLocked withdraws an open gap when the exact segment that failed
+// is stored on retry. The caller holds the lock.
+func (b *Buffer) discardPendingLocked() {
+	if b.pending == nil {
+		return
+	}
+	if len(b.gaps) > 0 && &b.gaps[len(b.gaps)-1] == b.pending {
+		b.gaps = b.gaps[:len(b.gaps)-1]
+	}
+	b.pending = nil
+	b.pendingFailures = nil
 }
 
 // last returns the newest stored segment, or nil. The caller holds the lock.
@@ -756,12 +827,12 @@ func (b *Buffer) recordLocked(from time.Duration) (Recording, int, error) {
 	return recording, len(b.recordings) - 1, nil
 }
 
-// rangeAtLocked returns the contiguous range that covers at, or the first one
-// when at is zero and the buffer starts later. The caller holds the lock.
+// rangeAtLocked returns the contiguous range that covers at. The caller holds
+// the lock.
 func (b *Buffer) rangeAtLocked(at time.Duration) (Range, error) {
 	ranges := b.ranges()
 	for _, current := range ranges {
-		if current.Contains(at) || (at == 0 && len(ranges) > 0) {
+		if current.Contains(at) {
 			return current, nil
 		}
 	}
@@ -874,18 +945,8 @@ func (b *Buffer) Close() error {
 	}
 	b.segments = nil
 	b.bytes = 0
-	if b.dirOwned && b.emptyLocked() {
-		if err := os.RemoveAll(b.opts.Dir); err != nil && first == nil {
-			first = err
-		}
-	}
-	// The recordings directory is only the buffer's to remove when the buffer
-	// created it and nothing it published is still leased. A session's shared
-	// recordings directory is left for the session to clear.
-	if b.recordingsOwned && b.emptyLocked() {
-		if err := os.RemoveAll(b.opts.RecordingsDir); err != nil && first == nil {
-			first = err
-		}
+	if err := b.removeOwnedDirsLocked(); err != nil && first == nil {
+		first = err
 	}
 	if first != nil {
 		return fmt.Errorf("close buffer: %v", first)
@@ -896,6 +957,9 @@ func (b *Buffer) Close() error {
 // emptyLocked reports whether no file the buffer owns is still on disk, so only
 // then may its directory be removed. The caller holds the lock.
 func (b *Buffer) emptyLocked() bool {
+	if !b.closed || len(b.segments) > 0 {
+		return false
+	}
 	if len(b.pendingCleanup) > 0 {
 		return false
 	}
@@ -905,6 +969,47 @@ func (b *Buffer) emptyLocked() bool {
 		}
 	}
 	return true
+}
+
+// storedSequenceLocked reports whether this sequence was already stored or is
+// behind the sequence the next stored segment must follow. The caller holds the
+// lock.
+func (b *Buffer) storedSequenceLocked(sequence int) bool {
+	if b.seen && uint64(sequence) < b.expected {
+		return true
+	}
+	for _, stored := range b.segments {
+		if stored.Sequence == sequence {
+			return true
+		}
+	}
+	return false
+}
+
+func duplicateSegmentError(sequence int) error {
+	return fmt.Errorf("%w: segment %d is duplicate or out of order", core.ErrInvalid, sequence)
+}
+
+// redactedError keeps the original cause available to errors.Is while presenting
+// the address-free text a caller may log.
+type redactedError struct {
+	cause   error
+	message string
+}
+
+func (e redactedError) Error() string {
+	return e.message
+}
+
+func (e redactedError) Unwrap() error {
+	return e.cause
+}
+
+func redactedAddError(sequence int, err error) error {
+	return fmt.Errorf("add segment %d: %w", sequence, redactedError{
+		cause:   err,
+		message: hls.Redact(err.Error()),
+	})
 }
 
 // checkSegmentURI keeps the download to plain HTTP(S) and refuses credentials in

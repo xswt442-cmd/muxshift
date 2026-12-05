@@ -56,6 +56,111 @@ func TestLeaseKeepsARecordingThroughClose(t *testing.T) {
 	}
 }
 
+func TestRetryCleanupOnLiveBufferDoesNotRemoveDirs(t *testing.T) {
+	root := t.TempDir()
+	segmentsDir := filepath.Join(root, "segments")
+	recordingsDir := filepath.Join(root, "recordings")
+	buffer, err := New(Options{Dir: segmentsDir, RecordingsDir: recordingsDir})
+	if err != nil {
+		t.Fatalf("new buffer: %v", err)
+	}
+	addFixture(t, buffer)
+	recording, err := buffer.Record(2 * time.Second)
+	if err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	restore := blockRemoval(t, recording.Path)
+	if kept := buffer.DropUnleased(); len(kept.Kept) != 1 {
+		t.Fatalf("first cleanup kept = %v, want the blocked recording", idsOfKept(kept.Kept))
+	}
+	restore()
+
+	if left := buffer.RetryCleanup(); len(left) != 0 {
+		t.Fatalf("retry left %v, want the recording removed", left)
+	}
+	for _, dir := range []string{segmentsDir, recordingsDir} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("live retry removed %s: %v", dir, err)
+		}
+	}
+	segments := buffer.Segments()
+	if len(segments) == 0 {
+		t.Fatal("live retry removed the stored segments")
+	}
+	if _, err := os.Stat(segments[0].Path); err != nil {
+		t.Fatalf("live retry removed a stored segment file: %v", err)
+	}
+
+	if err := buffer.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	for _, dir := range []string{segmentsDir, recordingsDir} {
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("close left %s behind: %v", dir, err)
+		}
+	}
+}
+
+func TestReleaseAfterCloseRemovesOwnedRecordingsDir(t *testing.T) {
+	root := t.TempDir()
+	segmentsDir := filepath.Join(root, "segments")
+	recordingsDir := filepath.Join(root, "recordings")
+	buffer, err := New(Options{Dir: segmentsDir, RecordingsDir: recordingsDir})
+	if err != nil {
+		t.Fatalf("new buffer: %v", err)
+	}
+	addFixture(t, buffer)
+	_, lease, err := buffer.RecordAndLease(0)
+	if err != nil {
+		t.Fatalf("record and lease: %v", err)
+	}
+	if err := buffer.Close(); err != nil {
+		t.Fatalf("close with a lease: %v", err)
+	}
+	for _, dir := range []string{segmentsDir, recordingsDir} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("close with a lease removed %s: %v", dir, err)
+		}
+	}
+	if err := lease.Release(); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	for _, dir := range []string{segmentsDir, recordingsDir} {
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the last release left %s behind: %v", dir, err)
+		}
+	}
+}
+
+func TestReleaseDoesNotReturnAnUnrelatedHistoricalRemoveError(t *testing.T) {
+	buffer, err := New(Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("new buffer: %v", err)
+	}
+	t.Cleanup(func() { _ = buffer.Close() })
+	addFixture(t, buffer)
+	held, lease, err := buffer.RecordAndLease(0)
+	if err != nil {
+		t.Fatalf("record and lease: %v", err)
+	}
+	loose, err := buffer.Record(2 * time.Second)
+	if err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	restore := blockRemoval(t, loose.Path)
+	defer restore()
+
+	if kept := buffer.DropUnleased(); len(kept.Kept) != 2 {
+		t.Fatalf("cleanup kept %v, want the leased and blocked recordings", idsOfKept(kept.Kept))
+	}
+	if err := lease.Release(); err != nil {
+		t.Fatalf("releasing the untouched recording returned a historical cleanup error: %v", err)
+	}
+	if err := held.Valid(); err != nil {
+		t.Fatalf("the released recording was removed while the buffer stayed open: %v", err)
+	}
+}
+
 func TestCloseKeepsOnlyLeasedRecordings(t *testing.T) {
 	buffer, err := New(Options{Dir: t.TempDir()})
 	if err != nil {

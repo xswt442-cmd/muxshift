@@ -3,6 +3,7 @@
 package win
 
 import (
+	"log"
 	"os"
 	"syscall"
 )
@@ -48,4 +49,5 @@ func AttachConsole() {
 		}
 		*item.file = os.NewFile(h, "console")
 	}
+	log.SetOutput(os.Stderr)
 }

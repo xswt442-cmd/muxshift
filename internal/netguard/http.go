@@ -140,10 +140,18 @@ type mediaTransport struct {
 }
 
 var defaultTransport = func() *mediaTransport {
-	base := http.DefaultTransport.(*http.Transport).Clone()
+	standard := http.DefaultTransport.(*http.Transport)
+	base := standard.Clone()
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	base.DialContext = dialer.DialContext
-	return newMediaTransport(base, net.DefaultResolver.LookupNetIP, http.ProxyFromEnvironment)
+	return newMediaTransport(base, net.DefaultResolver.LookupNetIP, func(req *http.Request) (*url.URL, error) {
+		// The desktop installs its system proxy policy during startup, after
+		// the packages have initialized but before serving media requests.
+		if standard.Proxy == nil {
+			return nil, nil
+		}
+		return standard.Proxy(req)
+	})
 }()
 
 func newMediaTransport(base *http.Transport, lookup func(context.Context, string, string) ([]netip.Addr, error), proxy func(*http.Request) (*url.URL, error)) *mediaTransport {

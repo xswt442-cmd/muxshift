@@ -8,5 +8,12 @@ import "os/exec"
 // starting a process of its own, so no console window appears and the caller
 // does not have to wait for the folder to close.
 func OpenFolder(path string) error {
-	return exec.Command("explorer.exe", path).Start()
+	cmd := exec.Command("explorer.exe", path)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() {
+		_ = cmd.Wait()
+	}()
+	return nil
 }

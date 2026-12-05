@@ -17,19 +17,20 @@ const (
 var procRegGetValueW = syscall.NewLazyDLL("advapi32.dll").NewProc("RegGetValueW")
 
 // windowsProxy reads ProxyEnable and ProxyServer from the settings a browser
-// follows. The two returned addresses are the HTTP and HTTPS proxies; a single
-// Windows address is used for both.
-func windowsProxy() (string, string, bool) {
+// follows, together with ProxyOverride. The two proxy addresses are the HTTP
+// and HTTPS proxies; a single Windows address is used for both.
+func windowsProxy() (string, string, string, bool) {
 	enabled, ok := regDWORD("ProxyEnable")
 	if !ok || enabled == 0 {
-		return "", "", false
+		return "", "", "", false
 	}
 	server, ok := regString("ProxyServer")
 	if !ok {
-		return "", "", false
+		return "", "", "", false
 	}
 	httpProxy, httpsProxy := pickProxyServers(server)
-	return httpProxy, httpsProxy, httpProxy != "" || httpsProxy != ""
+	override, _ := regString("ProxyOverride")
+	return httpProxy, httpsProxy, override, httpProxy != "" || httpsProxy != ""
 }
 
 func regString(name string) (string, bool) {
@@ -41,21 +42,30 @@ func regString(name string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	buffer := make([]uint16, 1024)
-	size := uint32(len(buffer) * 2)
-	result, _, _ := procRegGetValueW.Call(
-		uintptr(hkeyCurrentUser),
-		uintptr(unsafe.Pointer(subkey)),
-		uintptr(unsafe.Pointer(value)),
-		uintptr(rrfRTSZ),
-		0,
-		uintptr(unsafe.Pointer(&buffer[0])),
-		uintptr(unsafe.Pointer(&size)),
-	)
-	if result != 0 {
-		return "", false
+	buffer := make([]uint16, 512)
+	for {
+		size := uint32(len(buffer) * 2)
+		result, _, _ := procRegGetValueW.Call(
+			uintptr(hkeyCurrentUser),
+			uintptr(unsafe.Pointer(subkey)),
+			uintptr(unsafe.Pointer(value)),
+			uintptr(rrfRTSZ),
+			0,
+			uintptr(unsafe.Pointer(&buffer[0])),
+			uintptr(unsafe.Pointer(&size)),
+		)
+		switch result {
+		case 0:
+			return syscall.UTF16ToString(buffer), true
+		case 234:
+			if size <= uint32(len(buffer)*2) {
+				return "", false
+			}
+			buffer = make([]uint16, size/2)
+		default:
+			return "", false
+		}
 	}
-	return syscall.UTF16ToString(buffer), true
 }
 
 func regDWORD(name string) (uint32, bool) {

@@ -6,7 +6,6 @@ import (
 	_ "embed"
 	"log"
 	"os"
-	"path/filepath"
 	"syscall"
 	"unsafe"
 
@@ -23,61 +22,82 @@ var windowIcon []byte
 
 const (
 	wmSetIcon      = 0x0080
-	wmGetIcon      = 0x007F
 	iconSmall      = 0
 	iconBig        = 1
 	imageIcon      = 1
 	lrLoadFromFile = 0x0010
+	smCXIcon       = 11
+	smCYIcon       = 12
+	smCXSmallIcon  = 49
+	smCYSmallIcon  = 50
 )
 
 var (
-	user32      = syscall.NewLazyDLL("user32.dll")
-	loadImage   = user32.NewProc("LoadImageW")
-	sendMessage = user32.NewProc("SendMessageW")
+	user32           = syscall.NewLazyDLL("user32.dll")
+	getSystemMetrics = user32.NewProc("GetSystemMetrics")
+	loadImage        = user32.NewProc("LoadImageW")
+	sendMessage      = user32.NewProc("SendMessageW")
 )
 
 // InstallWindowIcon puts the project icon on the window's title bar and
 // taskbar button. MyGo has no option for this, so the window handle it
 // exposes is used directly; a failure is logged and does not stop the app.
 func InstallWindowIcon(window *mygo.Window) {
-	path := filepath.Join(os.TempDir(), "muxshift-window.ico")
-	if err := os.WriteFile(path, windowIcon, 0o600); err != nil {
+	hwnd := window.NativeHandle()
+	if hwnd == 0 {
+		log.Printf("icon: the window has no handle yet")
+		return
+	}
+
+	file, err := os.CreateTemp("", "muxshift-icon-*.ico")
+	if err != nil {
+		log.Printf("icon: create temporary file: %v", err)
+		return
+	}
+	path := file.Name()
+	defer func() {
+		if err := os.Remove(path); err != nil {
+			log.Printf("icon: remove %s: %v", path, err)
+		}
+	}()
+	if _, err := file.Write(windowIcon); err != nil {
+		_ = file.Close()
 		log.Printf("icon: write %s: %v", path, err)
 		return
 	}
-	defer os.Remove(path)
+	if err := file.Close(); err != nil {
+		log.Printf("icon: close %s: %v", path, err)
+		return
+	}
 
 	handle, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
 		log.Printf("icon: %v", err)
 		return
 	}
-	hwnd := window.NativeHandle()
-	if hwnd == 0 {
-		log.Printf("icon: the window has no handle yet")
-		return
-	}
 	for _, slot := range []struct {
-		kind uintptr
-		size int32
+		kind     uintptr
+		widthSM  int32
+		heightSM int32
 	}{
-		{iconBig, 0},
-		{iconSmall, 0},
+		{iconBig, smCXIcon, smCYIcon},
+		{iconSmall, smCXSmallIcon, smCYSmallIcon},
 	} {
+		width, _, _ := getSystemMetrics.Call(uintptr(slot.widthSM))
+		height, _, _ := getSystemMetrics.Call(uintptr(slot.heightSM))
 		icon, _, callErr := loadImage.Call(
 			0,
 			uintptr(unsafe.Pointer(handle)),
 			imageIcon,
-			uintptr(slot.size),
-			uintptr(256),
+			width,
+			height,
 			lrLoadFromFile,
 		)
 		if icon == 0 {
 			log.Printf("icon: LoadImage: %v", callErr)
 			continue
 		}
-		sendMessage.Call(hwnd, wmSetIcon, slot.kind, icon)
-		kept, _, _ := sendMessage.Call(hwnd, wmGetIcon, slot.kind, 0)
-		log.Printf("icon: slot %d set %#x, the window reports %#x", slot.kind, icon, kept)
+		previous, _, _ := sendMessage.Call(hwnd, wmSetIcon, slot.kind, icon)
+		log.Printf("icon: slot %d set %#x, replacing %#x", slot.kind, icon, previous)
 	}
 }

@@ -13,6 +13,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -52,10 +53,13 @@ var probeFirstMediaTime = func(ctx context.Context, path string) (time.Duration,
 			continue
 		}
 		seconds, err := strconv.ParseFloat(fields[1], 64)
-		if err != nil || seconds != seconds { // second test rejects NaN
+		if err != nil {
 			continue
 		}
-		at := time.Duration(seconds * float64(time.Second))
+		at, ok := durationFromSeconds(seconds)
+		if !ok {
+			continue
+		}
 		switch fields[0] {
 		case "video":
 			if !haveVideo {
@@ -74,6 +78,17 @@ var probeFirstMediaTime = func(ctx context.Context, path string) (time.Duration,
 		return audio, nil
 	}
 	return 0, fmt.Errorf("%s states no stream start time", shortURI(path))
+}
+
+func durationFromSeconds(seconds float64) (time.Duration, bool) {
+	if math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+		return 0, false
+	}
+	nanoseconds := seconds * float64(time.Second)
+	if nanoseconds <= float64(math.MinInt64) || nanoseconds >= float64(math.MaxInt64) {
+		return 0, false
+	}
+	return time.Duration(nanoseconds), true
 }
 
 // measureRecordingAnchor measures the pair that ties a recording to its source's
@@ -161,6 +176,9 @@ const maxAnchorTries = 2
 // stored another segment. It returns immediately: the measurement runs in the
 // background so ffprobe never makes a drawing pass wait.
 func (r *dvrRunner) refreshAnchor() {
+	if r.ctx != nil && r.ctx.Err() != nil {
+		return
+	}
 	point, err := r.buffer.CurrentSegment()
 	if err != nil {
 		return
@@ -252,7 +270,7 @@ func (r *dvrRunner) waitAnchor(ctx context.Context) (*dvr.Anchor, error) {
 // does not belong to.
 func (r *dvrRunner) measureAnchor(point dvr.ClockPoint) (*dvr.Anchor, error) {
 	first := point.Segment
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(r.operationContext(), 20*time.Second)
 	defer cancel()
 	media, err := probeFirstMediaTime(ctx, first.Path)
 	if err != nil {

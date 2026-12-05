@@ -53,10 +53,13 @@ func sniffAddress(ctx context.Context, rawURL string) (addressKind, error) {
 	if err != nil {
 		return 0, playlistFailure("reading "+shortURI(rawURL), err)
 	}
+	// The temporary client must not leave the probe connection in a shared pool.
+	request.Close = true
 	request.Header.Set("Range", fmt.Sprintf("bytes=0-%d", sniffBytes-1))
 	request.Header.Set("Accept", "*/*")
 
 	client := netguard.Client(20*time.Second, netguard.LocalHost(parsed.Hostname()))
+	defer client.CloseIdleConnections()
 	response, err := client.Do(request)
 	if err != nil {
 		if ctx.Err() != nil {

@@ -138,6 +138,9 @@ func (a *appState) submitAddSource() (commandResult, bool) {
 // picker returns nothing when it is cancelled, and a cancellation must leave
 // the session and the last error exactly as they were.
 func (a *appState) startFilePick() {
+	if a.closed || a.pickingFile {
+		return
+	}
 	a.pickingFile = true
 	go func() {
 		path, err := a.chooseLocalFile()
@@ -158,10 +161,10 @@ func (a *appState) chooseLocalFile() (string, error) {
 	}
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Parent: a.window,
-		Title:  "Add a source",
+		Title:  a.tr("Add a source", "添加来源"),
 		Filters: []mygo.FileFilter{
-			{Name: "Media files", Extensions: []string{"mp4", "m4v", "mov", "mkv", "webm", "ts", "m3u8"}},
-			{Name: "All files", Extensions: []string{"*"}},
+			{Name: a.tr("Media files", "媒体文件"), Extensions: []string{"mp4", "m4v", "mov", "mkv", "webm", "ts", "m3u8"}},
+			{Name: a.tr("All files", "所有文件"), Extensions: []string{"*"}},
 		},
 	})
 	if err != nil {
@@ -176,12 +179,15 @@ func (a *appState) chooseLocalFile() (string, error) {
 // acceptPickedFile turns the picker's answer into an add command, or into
 // nothing at all when the picker was cancelled.
 func (a *appState) acceptPickedFile(path string, err error) {
+	if a.closed {
+		return
+	}
 	a.pickingFile = false
 	if err != nil {
 		result := commandResult{
 			Command: command{Kind: commandAdd},
 			At:      time.Now(),
-			Err:     fmt.Errorf("choosing a file failed: %w", err),
+			Err:     fmt.Errorf("%s%w", a.tr("choosing a file failed: ", "选择文件失败："), err),
 		}
 		a.lastErr = result.Err
 		a.report(result)

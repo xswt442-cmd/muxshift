@@ -282,8 +282,11 @@ func fetchPlaylist(ctx context.Context, rawURL string, allowLocal bool) (string,
 	if err != nil {
 		return "", "", playlistFailure("playlist request could not be created", err)
 	}
+	// The temporary client must not leave the probe connection in a shared pool.
+	request.Close = true
 	request.Header.Set("Accept", "application/vnd.apple.mpegurl, application/x-mpegURL, */*")
 	client := netguard.Client(playlistTimeout, allowLocal && isLocalPlaylistURL(rawURL))
+	defer client.CloseIdleConnections()
 	response, err := client.Do(request)
 	if err != nil {
 		return "", "", playlistFailure(shortURI(rawURL)+" could not be read", err)

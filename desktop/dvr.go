@@ -28,6 +28,8 @@ type dvrRunner struct {
 	uri    string
 	buffer *dvr.Buffer
 	client *http.Client
+	ctx    context.Context
+	cancel context.CancelFunc
 	// source is the Core source this buffer belongs to: a recording cut here may
 	// only be put on the stage of that source.
 	source core.SourceID
@@ -78,10 +80,13 @@ func startDVR(uri string, opts dvr.Options) (*dvrRunner, error) {
 	if err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithCancel(context.Background())
 	runner := &dvrRunner{
 		uri:    uri,
 		buffer: buffer,
 		client: netguard.Client(10*time.Second, netguard.LocalHost(endpoint.Hostname())),
+		ctx:    ctx,
+		cancel: cancel,
 		source: opts.Source,
 		budget: opts.RecordingBytes,
 		stop:   make(chan struct{}),
@@ -102,6 +107,8 @@ func (r *dvrRunner) poll() {
 	defer ticker.Stop()
 	for {
 		select {
+		case <-r.ctx.Done():
+			return
 		case <-r.stop:
 			return
 		case <-ticker.C:
@@ -112,10 +119,13 @@ func (r *dvrRunner) poll() {
 
 // pollOnce advances the buffer by one playlist read.
 func (r *dvrRunner) pollOnce() {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(r.operationContext(), 10*time.Second)
 	defer cancel()
 	info, err := hls.Read(ctx, r.uri, hls.Options{})
 	if err != nil {
+		if r.ctx != nil && r.ctx.Err() != nil {
+			return
+		}
 		r.noteReadFailure(err)
 		return
 	}
@@ -127,6 +137,9 @@ func (r *dvrRunner) pollOnce() {
 	// firstFailure names the segment this poll stopped at, if any.
 	firstFailure := -1
 	for _, segment := range info.Segments {
+		if r.ctx != nil && r.ctx.Err() != nil {
+			return
+		}
 		r.mu.Lock()
 		started, next := r.started, r.next
 		r.mu.Unlock()
@@ -183,10 +196,13 @@ func (r *dvrRunner) pollOnce() {
 			log.Printf("dvr: %s: segment %d left the window; continuing from %d", shortURI(r.uri), next, oldest)
 		}
 	}
+	r.mu.Lock()
+	polls, next := r.polls, r.next
+	r.mu.Unlock()
 	if stored == 0 && len(info.Segments) > 0 {
 		log.Printf("dvr: %s: poll %d added nothing: %d segments %d..%d, next %d",
-			shortURI(r.uri), next, len(info.Segments),
-			info.Segments[0].Sequence, info.Segments[len(info.Segments)-1].Sequence, r.next)
+			shortURI(r.uri), polls, len(info.Segments),
+			info.Segments[0].Sequence, info.Segments[len(info.Segments)-1].Sequence, next)
 	}
 	removed := r.buffer.Evict(func(segment dvr.Segment) bool {
 		r.mu.Lock()
@@ -199,6 +215,15 @@ func (r *dvrRunner) pollOnce() {
 	if len(removed) > 0 {
 		log.Printf("dvr: %s evicted segments %v", shortURI(r.uri), removed)
 	}
+}
+
+// operationContext is the lifetime a playlist read, segment fetch or probe
+// inherits. Production runners always set it in startDVR.
+func (r *dvrRunner) operationContext() context.Context {
+	if r.ctx == nil {
+		return context.Background()
+	}
+	return r.ctx
 }
 
 // noteReadFailure records why the buffer cannot be read right now. It covers both
@@ -342,10 +367,33 @@ func (r *dvrRunner) budgetLine() string {
 }
 
 // stopRecording stops polling, so no new segment or recording is produced from
-// this point on. It is the first step of shutdown and is safe to repeat.
+// this point on. Cancelling first interrupts a playlist read, segment fetch or
+// ffprobe already in flight. It is the first step of shutdown and is safe to
+// repeat.
 func (r *dvrRunner) stopRecording() {
+	if r.cancel != nil {
+		r.cancel()
+	}
 	r.stopOnce.Do(func() { close(r.stop) })
 	<-r.done
+	r.waitForAnchor()
+}
+
+// waitForAnchor keeps shutdown from releasing the recording while the current
+// ffprobe still holds it. The timeout only bounds a broken child process; a
+// cancelled probe that obeys context returns before it.
+func (r *dvrRunner) waitForAnchor() {
+	r.anchorMu.Lock()
+	attempt := r.attempt
+	r.anchorMu.Unlock()
+	if attempt == nil {
+		return
+	}
+	select {
+	case <-attempt.done:
+	case <-time.After(2 * time.Second):
+		log.Printf("dvr: %s: ffprobe did not stop within 2s of cancellation", shortURI(r.uri))
+	}
 }
 
 // retryCleanup makes one more attempt at files the system would not let the

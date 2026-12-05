@@ -176,6 +176,7 @@ func (a *appState) leaveViewing(w viewingWindow) {
 	a.inspector = saved.inspector
 	a.dock = saved.dock
 	a.savedForViewing = viewingSaved{}
+	a.stopControlsTimer()
 	a.invalidate()
 }
 
@@ -247,25 +248,30 @@ func (a *appState) notePointer(x, y float32) bool {
 // showControls wakes the overlay and arms one hide timer. The token makes an
 // older timer harmless when the pointer moved again in the meantime.
 func (a *appState) showControls() {
+	a.showControlsFor(controlsIdle)
+}
+
+// showControlsFor is the timer seam used by the idle regression test. The
+// production path above always uses controlsIdle.
+func (a *appState) showControlsFor(idle time.Duration) {
+	if a.closed {
+		return
+	}
 	a.controlsShown = true
 	a.controlsAt = time.Now()
 	a.idleTick++
 	tick := a.idleTick
-	time.AfterFunc(controlsIdle, func() {
-		mygoRunOnMain(func() {
-			if a.viewing.editing() || a.idleTick != tick {
-				return
-			}
-			// A pointer resting on the bar is not idle: hiding the button
-			// under the cursor would be a trap, not a tidy screen.
-			if a.controlsHovered || a.controlsFocused {
-				time.AfterFunc(controlsIdle, func() {
-					mygoRunOnMain(func() { a.hideControls(tick) })
-				})
-				return
-			}
-			a.hideControls(tick)
-		})
+	a.armControlsTimer(idle, func() {
+		if a.viewing.editing() || a.idleTick != tick {
+			return
+		}
+		// A pointer resting on the bar is not idle: hiding the button under
+		// the cursor would be a trap, not a tidy screen.
+		if a.controlsHovered || a.controlsFocused {
+			a.armControlsTimer(idle, func() { a.hideControls(tick) })
+			return
+		}
+		a.hideControls(tick)
 	})
 }
 

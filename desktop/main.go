@@ -99,7 +99,7 @@ func (a *appState) openReplacement(it *item, uri string, retainState bool) {
 	}
 	generation := it.generation
 	a.apply()
-	wakeNetworkPlayer(uri, player, a.generationIs(it, generation))
+	a.wakeNetworkPlayer(uri, player, a.generationIs(it, generation))
 	a.closePendingWhenReady()
 	if kept != nil {
 		go a.handOver(it, generation, kept)
@@ -153,6 +153,57 @@ var (
 	retryProbeBoundary string
 	retryProbeRetry    string
 )
+
+// armControlsTimer replaces the overlay's one outstanding timer. It is called on
+// the drawing thread; a fired timer is returned there before it may change UI
+// state.
+func (a *appState) armControlsTimer(delay time.Duration, fn func()) {
+	if a.closed {
+		return
+	}
+	if a.controlsTimer != nil {
+		a.controlsTimer.Stop()
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
+		a.mainDo(func() {
+			if a.controlsTimer != timer {
+				return
+			}
+			a.controlsTimer = nil
+			if !a.closed {
+				fn()
+			}
+		})
+	})
+	a.controlsTimer = timer
+}
+
+// stopControlsTimer cancels the outstanding overlay timer for this app. It runs
+// on the drawing thread, where controlsTimer is read and written.
+func (a *appState) stopControlsTimer() {
+	if a.controlsTimer != nil {
+		a.controlsTimer.Stop()
+		a.controlsTimer = nil
+	}
+}
+
+// runEvery calls fn on fixed intervals until done closes. The returned
+// goroutine has no ticker of its own after done, so a normal window shutdown
+// does not leave the old time.Tick loops behind.
+func runEvery(done <-chan struct{}, interval time.Duration, fn func()) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+			fn()
+		}
+	}
+}
+
 var (
 	dvrDir            = filepath.Join(os.TempDir(), "muxshift-dvr")
 	dvrRetention      = 60 * time.Second
@@ -319,15 +370,15 @@ func isNetworkAddress(uri string) bool {
 }
 
 // needsWake reports whether a source is played through a player that does not
-// deliver its first picture on its own. A local file does, but an HLS playlist
-// holds segments behind another layer even when it sits on this machine, and it
-// behaved like a network source in the replay runs.
+// deliver its first picture on its own. A local media file does, but an HLS
+// playlist holds segments behind another layer even when it sits on this
+// machine, and it behaved like a network source in the replay runs.
 func needsWake(uri string) bool {
 	if isNetworkAddress(uri) {
 		return true
 	}
 	lower := strings.ToLower(uri)
-	return strings.HasSuffix(lower, ".m3u8") || strings.HasSuffix(lower, ".ts")
+	return strings.HasSuffix(lower, ".m3u8")
 }
 
 // wakeNetworkPlayer nudges a network player into showing its first picture.
@@ -350,25 +401,28 @@ func needsWake(uri string) bool {
 // again. live reports whether this task still owns the player it was started
 // for; once the player is replaced or closed the task stops, so it never
 // touches a released player.
-func wakeNetworkPlayer(uri string, player *ui.VideoPlayer, live func() bool) {
+func (a *appState) wakeNetworkPlayer(uri string, player *ui.VideoPlayer, live func() bool) {
+	if player == nil || wakeMode == "none" || !needsWake(uri) {
+		return
+	}
 	go func() {
-		if wakeMode == "none" {
-			return
-		}
 		// A few attempts while the player still reports no picture, spaced so a
 		// source that needs to buffer first gets the chance: the task stops as
 		// soon as the player is ready or reports an error, and gives up after
 		// six attempts instead of moving the playhead forever. How many attempts
 		// a live playlist tolerates is still open; testplace/poc/twowin is where
 		// that question is being narrowed down.
+		ticker := time.NewTicker(1500 * time.Millisecond)
+		defer ticker.Stop()
 		for attempt := 0; attempt < 6; attempt++ {
-			time.Sleep(1500 * time.Millisecond)
-			if !live() {
+			select {
+			case <-a.closeDone:
 				return
+			case <-ticker.C:
 			}
 			var before, after time.Duration
 			var done bool
-			mygoRunOnMain(func() {
+			a.mainDo(func() {
 				if !live() || player.Ready() || player.Err() != nil {
 					done = true
 					return
@@ -508,8 +562,6 @@ func (a *appState) view(c *ui.Context) {
 	// so the picture is never covered.
 	width, height := c.Size()
 	a.lastWidth, a.lastHeight = width, height
-	a.detectLocale(c.Locale())
-	a.syncAppearance()
 	a.shell(c, width, height)
 }
 
@@ -700,9 +752,10 @@ func (a *appState) stage(c *ui.Context) {
 			if it.previous != nil || it.swap != nil || a.pendingSeekPlayer(it) != nil {
 				continue
 			}
-			p := rawPlayer(it.player)
-			if w, h := p.Size(); w > 0 && h > 0 {
-				continue
+			if p := rawPlayer(it.player); p != nil {
+				if w, h := p.Size(); w > 0 && h > 0 {
+					continue
+				}
 			}
 			r := placed[it]
 			if bounds.W < 1 || bounds.H < 1 {
@@ -712,7 +765,7 @@ func (a *appState) stage(c *ui.Context) {
 			ui.Box(c).Absolute().Left(px.left).Top(px.top).
 				Width(px.width).Height(px.height).ZIndex(r.z + 1).
 				Background(colorPanel2).Padding(spaceSm).Children(func() {
-				ui.Text(c, "waiting for the first picture\n"+a.name(it)).
+				ui.Text(c, a.tr("waiting for the first picture", "等待第一帧画面")+"\n"+a.name(it)).
 					FontSize(textSmall).TextColor(colorTextDim)
 			})
 		}
@@ -747,9 +800,7 @@ func (a *appState) stage(c *ui.Context) {
 					if ui.Button(c.Key("empty-open"), a.tr("Open a file\u2026", "打开文件\u2026")).
 						Height(a.controlHeight()).Padding(0, spaceMd).
 						Background(colorAccent).TextColor(colorAccentText).Clicked() {
-						if path, err := a.chooseLocalFile(); err != nil || path != "" {
-							a.acceptPickedFile(path, err)
-						}
+						a.startFilePick()
 					}
 					if ui.Button(c.Key("empty-address"), a.tr("Add an address\u2026", "添加地址\u2026")).
 						Height(a.controlHeight()).Padding(0, spaceMd).Clicked() {
@@ -1120,19 +1171,19 @@ func main() {
 	log.Printf("scene %s: %s", s.scene, s.sceneLabel())
 	// The shared event clock is wall time while the group plays and stands
 	// still while it is paused; Core's Playhead owns that rule.
-	go func() {
-		for range time.Tick(200 * time.Millisecond) {
-			mygoRunOnMain(func() {
+	go runEvery(s.closeDone, 200*time.Millisecond, func() {
+		s.mainDo(func() {
+			if !s.closed {
 				if err := s.sync.tick(time.Now()); err != nil {
 					log.Printf("sync clock: %v", err)
 				}
-			})
-		}
-	}()
+			}
+		})
+	})
 	if *trace {
-		go func() {
-			for range time.Tick(500 * time.Millisecond) {
-				mygoRunOnMain(func() {
+		go runEvery(s.closeDone, 500*time.Millisecond, func() {
+			s.mainDo(func() {
+				if !s.closed {
 					for i, it := range s.items {
 						if it.player == nil {
 							log.Printf("trace %d: no player", i+1)
@@ -1142,9 +1193,9 @@ func main() {
 						log.Printf("trace %d: ready=%v playing=%v muted=%v buffering=%v duration=%s position=%s err=%v",
 							i+1, p.Ready(), p.Playing(), p.Muted(), p.Buffering(), p.Duration(), p.Position(), safeOpenError(p.Err()))
 					}
-				})
-			}
-		}()
+				}
+			})
+		})
 	}
 
 	// The P13.3 experiment registers its frontend before the app starts: the
@@ -1227,6 +1278,8 @@ func main() {
 			}
 			if !s.closed {
 				s.closed = true
+				s.cancelRecording()
+				s.stopControlsTimer()
 				s.advanceStageGeneration()
 				if s.importCancel != nil {
 					s.importCancel()

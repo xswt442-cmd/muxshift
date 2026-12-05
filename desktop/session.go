@@ -587,6 +587,7 @@ type appState struct {
 	controlsAt         time.Time
 	controlsHovered    bool
 	controlsFocused    bool
+	controlsTimer      *time.Timer
 	focusControls      bool
 	idleTick           uint64
 	pointerX, pointerY float32
@@ -766,7 +767,7 @@ func (a *appState) addFrom(uri string, origin sourceOrigin) (*item, error) {
 	}
 	it.player = player
 	it.generation++
-	wakeNetworkPlayer(it.uri, rawPlayer(player), a.generationIs(it, it.generation))
+	a.wakeNetworkPlayer(it.uri, rawPlayer(player), a.generationIs(it, it.generation))
 	a.closePendingWhenReady()
 	return it, nil
 }
@@ -777,9 +778,7 @@ func (a *appState) addFrom(uri string, origin sourceOrigin) (*item, error) {
 // was closed or take over one that replaced it.
 func (a *appState) generationIs(it *item, generation int) func() bool {
 	return func() bool {
-		var current bool
-		mygoRunOnMain(func() { current = it.generation == generation && it.player != nil })
-		return current
+		return !a.closed && it.generation == generation && it.player != nil
 	}
 }
 
@@ -1248,7 +1247,7 @@ func (a *appState) installSavedSource(it *item, plan importPlan, inspectErr erro
 					}
 				}
 				a.projectLayoutOrder()
-				wakeNetworkPlayer(it.uri, rawPlayer(it.player), a.generationIs(it, it.generation))
+				a.wakeNetworkPlayer(it.uri, rawPlayer(it.player), a.generationIs(it, it.generation))
 				a.closePendingWhenReady()
 				a.apply()
 				return nil
@@ -1404,7 +1403,7 @@ func (a *appState) landImportPlan(token int, plan importPlan, probeErr error) {
 			if player != nil {
 				it.player = player
 				it.generation++
-				wakeNetworkPlayer(it.uri, rawPlayer(player), a.generationIs(it, it.generation))
+				a.wakeNetworkPlayer(it.uri, rawPlayer(player), a.generationIs(it, it.generation))
 			}
 			a.items = append(a.items, it)
 			if target == a.scene {
@@ -1505,9 +1504,22 @@ func shouldAbandonImport(ready bool, err error) bool {
 // that never shows a frame is handed back, so a source nothing can play is not
 // counted in the window or picked up by the scene.
 func (a *appState) watchFirstOpen(it *item, generation int, keepSource bool) {
-	deadline := time.Now().Add(firstOpenGrace)
-	for keepSource || time.Now().Before(deadline) {
-		time.Sleep(200 * time.Millisecond)
+	grace := firstOpenGrace
+	if keepSource {
+		grace = time.Minute
+	}
+	deadline := time.NewTimer(grace)
+	defer deadline.Stop()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-a.closeDone:
+			return
+		case <-deadline.C:
+			return
+		case <-ticker.C:
+		}
 		ready, err, live := a.playerState(it, generation)
 		if !live {
 			return
@@ -1899,7 +1911,7 @@ func (a *appState) reconcileScenePlayers(sceneID core.SceneID, generation uint64
 				source.resumePositionOK = false
 				a.closePendingWhenReady()
 				a.apply()
-				wakeNetworkPlayer(source.uri, rawPlayer(source.player), a.generationIs(source, source.generation))
+				a.wakeNetworkPlayer(source.uri, rawPlayer(source.player), a.generationIs(source, source.generation))
 				go a.watchFirstOpen(source, source.generation, true)
 				a.invalidate()
 			})
@@ -2009,7 +2021,7 @@ func (a *appState) wakeShown(it *item) {
 	if it.player.Ready() || it.player.Err() != nil {
 		return
 	}
-	wakeNetworkPlayer(it.uri, rawPlayer(it.player), a.generationIs(it, it.generation))
+	a.wakeNetworkPlayer(it.uri, rawPlayer(it.player), a.generationIs(it, it.generation))
 }
 
 // hearAudio makes the scene play one source's audio at the given level and mute
@@ -2299,15 +2311,41 @@ func (a *appState) retireMediaOnMain(handles []pendingClose, keep *ui.VideoPlaye
 	stop := a.closeDone
 	window := a.window
 	a.closeWait.Go(func() {
-		select {
-		case <-stop:
+		if window == nil {
 			return
-		case <-job.drawn:
 		}
-		// The frame waiter holds no player or lease. Shutdown can drain the
-		// queue even if the completion callback has not reached the UI yet.
-		if window != nil {
-			window.Update(func() { a.finishRetirementOnMain(job) })
+		timer := time.NewTicker(250 * time.Millisecond)
+		defer timer.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-job.drawn:
+				window.Update(func() { a.finishRetirementOnMain(job) })
+				return
+			case <-timer.C:
+			}
+			finished := make(chan bool, 1)
+			window.Update(func() {
+				offScreen := window.IsMinimized() || !window.IsVisible()
+				if _, owned := a.retiring[job]; owned && offScreen {
+					job.frame = a.frameCount
+				}
+				a.finishRetirementOnMain(job)
+				if offScreen {
+					a.scheduleMediaCloseOnMain()
+				}
+				_, owned := a.retiring[job]
+				finished <- !owned
+			})
+			select {
+			case <-stop:
+				return
+			case retired := <-finished:
+				if retired {
+					return
+				}
+			}
 		}
 	})
 	a.invalidate()
@@ -2380,6 +2418,12 @@ func (a *appState) scheduleMediaCloseOnMain() {
 		a.closeMediaOnMain(next.handle)
 		if next.after != nil {
 			next.after()
+		}
+		if len(a.mediaCloseQueue) > 0 {
+			a.invalidate()
+			if a.window.IsMinimized() || !a.window.IsVisible() {
+				a.scheduleMediaCloseOnMain()
+			}
 		}
 	})
 }
@@ -2529,7 +2573,10 @@ func (a *appState) rememberSource(it *item) {
 // closePendingWhenReady queues the retained player for closing after another output
 // can supply an actual picture. It runs on the drawing thread.
 func (a *appState) closePendingWhenReady() {
-	if len(a.pending) == 0 || !a.readyOutputPlayer() {
+	a.pendingMu.Lock()
+	hasPending := len(a.pending) > 0
+	a.pendingMu.Unlock()
+	if !hasPending || !a.readyOutputPlayer() {
 		return
 	}
 	a.pendingMu.Lock()
@@ -2576,7 +2623,9 @@ func (a *appState) shutdown() {
 		a.closeDone = make(chan struct{})
 	}
 	close(a.closeDone)
+	a.stopControlsTimer()
 	a.stopProbe("the session closed")
+	a.stopRecording()
 	// A comparison still decoding belongs to the session that is closing: cancel
 	// it first, so its ffmpeg ends here instead of running against a window that
 	// will never show the result.
@@ -2584,7 +2633,6 @@ func (a *appState) shutdown() {
 	// back before the sources they were cut from are closed.
 	a.shutdownReplayTxn()
 	a.drainReplayCloses()
-	a.stopRecording()
 	log.Printf("shutdown: recording stopped; closing %d player(s)", len(a.items))
 	for _, it := range a.items {
 		a.closeOnMain(it)
@@ -2633,8 +2681,18 @@ func (a *appState) trackRunner(uri string, runner *dvrRunner) *dvrRunner {
 }
 
 func (a *appState) stopRecording() {
+	var stopped sync.WaitGroup
 	for _, tracked := range a.runners {
-		tracked.runner.stopRecording()
+		stopped.Go(tracked.runner.stopRecording)
+	}
+	stopped.Wait()
+}
+
+func (a *appState) cancelRecording() {
+	for _, tracked := range a.runners {
+		if tracked.runner.cancel != nil {
+			tracked.runner.cancel()
+		}
 	}
 }
 

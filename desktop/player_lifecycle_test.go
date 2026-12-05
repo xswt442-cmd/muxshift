@@ -67,6 +67,28 @@ func TestShutdownInterruptsInFlightRetirement(t *testing.T) {
 	checkShutdownRecordingRelease(t, false)
 }
 
+func TestWatchFirstOpenExitsOnCloseDone(t *testing.T) {
+	closed := make(chan struct{})
+	requested := make(chan struct{}, 1)
+	app := &appState{closeDone: closed, onMain: func(func()) { requested <- struct{}{} }}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		app.watchFirstOpen(&item{}, 1, true)
+	}()
+	close(closed)
+	select {
+	case <-done:
+	case <-time.After(100 * time.Millisecond):
+		t.Fatal("the watcher did not stop promptly when the session closed")
+	}
+	select {
+	case <-requested:
+		t.Fatal("the watcher posted a drawing-thread callback after shutdown")
+	default:
+	}
+}
+
 func TestShutdownDrainsNativeReplayCloseFromPreparingWorker(t *testing.T) {
 	app, err := newAppState(nil)
 	if err != nil {

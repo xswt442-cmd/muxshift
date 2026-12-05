@@ -7,14 +7,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/xswt442-cmd/muxshift/core"
 	"github.com/xswt442-cmd/muxshift/core/align"
+	"github.com/xswt442-cmd/muxshift/desktop/internal/win"
+	"github.com/xswt442-cmd/muxshift/internal/netguard"
 )
 
 // The alignment probe reads the audio of two sources, compares their envelopes
@@ -326,9 +330,12 @@ var decodeProgram = "ffmpeg"
 // child's pid while it runs: a session that closes during a comparison has to
 // show the process is gone, and only the pid can show that.
 func decodeEnvelope(ctx context.Context, uri string, start, length time.Duration, onStart, onExit func(int)) (align.Envelope, error) {
-	command := exec.CommandContext(ctx, decodeProgram, "-v", "error",
-		"-ss", seconds(start), "-t", seconds(length),
-		"-i", uri, "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-f", "s16le", "-")
+	args, err := decodeCommandArgs(uri, start, length)
+	if err != nil {
+		return align.Envelope{}, err
+	}
+	command := exec.CommandContext(ctx, decodeProgram, args...)
+	win.HideWindow(command)
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
 	stdout, err := command.StdoutPipe()
@@ -368,6 +375,60 @@ func decodeEnvelope(ctx context.Context, uri string, start, length time.Duration
 		samples[i] = int16(binary.LittleEndian.Uint16(raw[i*2:]))
 	}
 	return align.FromInt16(samples, 16000, align.DefaultHop)
+}
+
+func decodeCommandArgs(uri string, start, length time.Duration) ([]string, error) {
+	protocols, err := decodeInputProtocols(uri)
+	if err != nil {
+		return nil, fmt.Errorf("cannot decode audio: %w", err)
+	}
+	return []string{
+		"-v", "error",
+		"-protocol_whitelist", protocols,
+		"-ss", seconds(start),
+		"-t", seconds(length),
+		"-i", uri,
+		"-map", "0:a:0", "-ac", "1", "-ar", "16000", "-f", "s16le", "-",
+	}, nil
+}
+
+func decodeInputProtocols(uri string) (string, error) {
+	input := strings.TrimSpace(uri)
+	if input == "" {
+		return "", errors.New("the input is empty")
+	}
+	if strings.IndexByte(input, 0) >= 0 || strings.ContainsAny(input, "\r\n\t") {
+		return "", errors.New("the input contains a control character")
+	}
+	if isWindowsDrivePath(input) || filepath.IsAbs(input) {
+		return "file", nil
+	}
+	parsed, err := url.Parse(input)
+	if err != nil {
+		return "", errors.New("the address has invalid URL syntax")
+	}
+	if parsed.Scheme == "" {
+		if parsed.Host != "" {
+			return "", errors.New("only local paths and http or https addresses can be decoded")
+		}
+		return "file", nil
+	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return "", errors.New("only local paths and http or https addresses can be decoded")
+	}
+	if strings.ContainsAny(input, " \r\n\t") {
+		return "", errors.New("the URL contains whitespace")
+	}
+	if err := netguard.ValidateURL(parsed); err != nil {
+		return "", err
+	}
+	return "http,https,tcp,tls,crypto", nil
+}
+
+func isWindowsDrivePath(value string) bool {
+	return len(value) >= 2 && value[1] == ':' &&
+		(value[0] >= 'A' && value[0] <= 'Z' || value[0] >= 'a' && value[0] <= 'z')
 }
 
 // seconds renders a duration for ffmpeg without a Go duration suffix.

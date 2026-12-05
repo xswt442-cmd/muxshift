@@ -20,6 +20,7 @@ import (
 
 	"github.com/xswt442-cmd/muxshift/core"
 	"github.com/xswt442-cmd/muxshift/core/dvr"
+	"github.com/xswt442-cmd/muxshift/desktop/internal/win"
 )
 
 // probeFirstMediaTime reports the media time of a file's first frame by asking
@@ -33,11 +34,13 @@ var probeFirstMediaTime = func(ctx context.Context, path string) (time.Duration,
 	if err != nil {
 		return 0, fmt.Errorf("ffprobe is not on PATH: %w", err)
 	}
-	out, err := exec.CommandContext(ctx, ffprobe,
+	command := exec.CommandContext(ctx, ffprobe,
 		"-v", "error",
 		"-show_entries", "stream=codec_type,start_time",
 		"-of", "csv=p=0",
-		path).Output()
+		path)
+	win.HideWindow(command)
+	out, err := command.Output()
 	if err != nil {
 		return 0, fmt.Errorf("ffprobe %s: %w", shortURI(path), err)
 	}

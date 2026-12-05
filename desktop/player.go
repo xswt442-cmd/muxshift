@@ -82,7 +82,7 @@ func engineStateFrom(p playback) engineState {
 	state.Volume = p.Volume()
 	state.Muted = p.Muted()
 	if err := p.Err(); err != nil {
-		state.Err = err.Error()
+		state.Err = redactSecrets(err.Error())
 	}
 	return state
 }

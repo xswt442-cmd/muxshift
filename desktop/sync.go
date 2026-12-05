@@ -466,7 +466,7 @@ func (a *appState) pauseAll() []string {
 		}
 		it.player.Pause()
 		if err := it.player.Err(); err != nil {
-			problems = append(problems, fmt.Sprintf("%s: %v", a.name(it), err))
+			problems = append(problems, fmt.Sprintf("%s: %s", a.name(it), redactSecrets(err.Error())))
 		}
 	}
 	return problems
@@ -491,7 +491,7 @@ func (a *appState) playAll() []string {
 		}
 		it.player.Play()
 		if err := it.player.Err(); err != nil {
-			problems = append(problems, fmt.Sprintf("%s: %v", a.name(it), err))
+			problems = append(problems, fmt.Sprintf("%s: %s", a.name(it), redactSecrets(err.Error())))
 		}
 	}
 	return problems
@@ -526,7 +526,7 @@ func (a *appState) transportScene(play bool) []string {
 			it.player.Pause()
 		}
 		if err := it.player.Err(); err != nil {
-			problems = append(problems, fmt.Sprintf("%s: %v", a.name(it), err))
+			problems = append(problems, fmt.Sprintf("%s: %s", a.name(it), redactSecrets(err.Error())))
 		}
 	}
 	return problems
@@ -553,7 +553,7 @@ func (a *appState) anchor(index int) error {
 		return fmt.Errorf("source %d: not ready, so its position is not a usable anchor", index+1)
 	}
 	if err := it.player.Err(); err != nil {
-		return fmt.Errorf("source %d: %w", index+1, err)
+		return safeWrap(fmt.Sprintf("source %d", index+1), err)
 	}
 	position := it.player.Position()
 	// What the playhead should hold depends on the clock in front of the person:

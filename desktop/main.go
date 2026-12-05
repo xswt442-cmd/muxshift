@@ -406,13 +406,17 @@ var replayMode bool
 // status is one player's state as a line, so the window reports what actually
 // happened: an opening error, buffering, or the position it reached.
 func status(it *item) string {
+	var playerErr error
+	if it.player != nil {
+		playerErr = it.player.Err()
+	}
 	switch {
 	case it.openErr != nil:
 		return "error: " + it.openErr.Error()
 	case it.player == nil:
 		return "not shown yet"
-	case it.player.Err() != nil:
-		return "error: " + it.player.Err().Error()
+	case playerErr != nil:
+		return "error: " + redactSecrets(playerErr.Error())
 	case !it.player.Ready():
 		return "opening"
 	case it.player.Buffering():

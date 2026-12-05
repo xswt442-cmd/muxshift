@@ -35,12 +35,13 @@ func (a *appState) noteBackgroundFailure(what string, err error) {
 	if err == nil {
 		return
 	}
+	safeErr := safeOpenError(err)
 	a.bgMu.Lock()
 	a.bgFailures++
-	a.bgLast = backgroundFailure{what: what, err: err, at: time.Now()}
+	a.bgLast = backgroundFailure{what: what, err: safeErr, at: time.Now()}
 	count := a.bgFailures
 	a.bgMu.Unlock()
-	log.Printf("background: %s failed (%d this run): %v", what, count, err)
+	log.Printf("background: %s failed (%d this run): %v", what, count, safeErr)
 }
 
 // backgroundFailures returns how many background failures this run has seen

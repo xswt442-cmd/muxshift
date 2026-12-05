@@ -53,7 +53,9 @@ func FromFloat32(samples []float32, rate int, hop time.Duration) (Envelope, erro
 	for start := 0; start+perFrame <= len(samples); start += perFrame {
 		var energy float64
 		for _, sample := range samples[start : start+perFrame] {
-			if sample > 1 {
+			if math.IsNaN(float64(sample)) || math.IsInf(float64(sample), 0) {
+				sample = 0
+			} else if sample > 1 {
 				sample = 1
 			} else if sample < -1 {
 				sample = -1
@@ -136,6 +138,9 @@ type Result struct {
 // be moved forward to line up.
 func Compare(a, b Envelope, limits Limits) (Result, error) {
 	limits = limits.withDefaults()
+	if a.Hop <= 0 || b.Hop <= 0 {
+		return Result{}, fmt.Errorf("%w: envelope hops must be positive", core.ErrInvalid)
+	}
 	if a.Hop != b.Hop {
 		return Result{}, fmt.Errorf("%w: envelopes use %s and %s hops", core.ErrInvalid, a.Hop, b.Hop)
 	}
@@ -146,10 +151,17 @@ func Compare(a, b Envelope, limits Limits) (Result, error) {
 	best := -math.MaxFloat64
 	bestLag := 0
 	bestOverlap := 0
-	maxLag := int(limits.MaxLag / a.Hop)
 	shortest := len(a.Values)
 	if len(b.Values) < shortest {
 		shortest = len(b.Values)
+	}
+	longest := len(a.Values)
+	if len(b.Values) > longest {
+		longest = len(b.Values)
+	}
+	maxLag := longest - 1
+	if requested := limits.MaxLag / a.Hop; requested < time.Duration(maxLag) {
+		maxLag = int(requested)
 	}
 	// A candidate that shares only a handful of frames proves nothing: two
 	// unrelated envelopes will agree by chance over eight frames. Require a
@@ -173,7 +185,7 @@ func Compare(a, b Envelope, limits Limits) (Result, error) {
 		}
 	}
 	if best == -math.MaxFloat64 {
-		return Result{}, fmt.Errorf("%w: no lag produced an overlap of eight frames", ErrNoSuggestion)
+		return Result{}, fmt.Errorf("%w: no lag produced an overlap of %d frames", ErrNoSuggestion, minOverlap)
 	}
 
 	// Lags close to the best one describe the same match: a speech envelope
@@ -185,6 +197,7 @@ func Compare(a, b Envelope, limits Limits) (Result, error) {
 	}
 	runnerUp := -math.MaxFloat64
 	runnerLag := 0
+	hasRunnerUp := false
 	for index, score := range scores {
 		if abs(lags[index]-bestLag) <= neighbourRadius {
 			continue
@@ -193,12 +206,13 @@ func Compare(a, b Envelope, limits Limits) (Result, error) {
 			runnerUp = score
 			runnerLag = lags[index]
 		}
+		hasRunnerUp = true
 	}
-	if runnerUp == -math.MaxFloat64 {
+	if !hasRunnerUp {
 		runnerUp = 0
 	}
-	confidence := 1.0
-	if best > 0 {
+	confidence := 0.0
+	if hasRunnerUp && best > 0 {
 		confidence = 1 - runnerUp/best
 	}
 	// The overlap is the part of the two windows that actually takes part in the
@@ -214,15 +228,21 @@ func Compare(a, b Envelope, limits Limits) (Result, error) {
 		Accepted:     true,
 	}
 	switch {
+	case best <= 0:
+		result.Accepted = false
+		result.Reason = fmt.Sprintf("the best peak is %.3f, so it does not describe shared content", best)
 	case best < limits.MinPeak:
 		result.Accepted = false
 		result.Reason = fmt.Sprintf("the best peak is %.3f, below %.2f: no shared content", best, limits.MinPeak)
-	case confidence < limits.MinConfidence:
-		result.Accepted = false
-		result.Reason = fmt.Sprintf("the next candidate is only %.3f below the peak, so the match is ambiguous", best-runnerUp)
 	case abs(bestLag) == maxLag:
 		result.Accepted = false
 		result.Reason = fmt.Sprintf("the candidate sits at the edge of the %s search window", limits.MaxLag)
+	case !hasRunnerUp:
+		result.Accepted = false
+		result.Reason = "no independent runner-up validates the best candidate"
+	case confidence < limits.MinConfidence:
+		result.Accepted = false
+		result.Reason = fmt.Sprintf("the next candidate is only %.3f below the peak, so the match is ambiguous", best-runnerUp)
 	case result.Overlap < limits.MinOverlap:
 		result.Accepted = false
 		result.Reason = fmt.Sprintf("only %s of the windows overlap at this offset, below %s",
@@ -237,24 +257,23 @@ func Compare(a, b Envelope, limits Limits) (Result, error) {
 // Both series are normalised before the sum so that a level difference does not
 // change the score.
 func correlation(a, b []float64, lag int) (float64, int, bool) {
-	var left, right []float64
-	switch {
-	case lag >= 0:
-		if lag >= len(a) || lag >= len(b) {
-			return 0, 0, false
-		}
-		left, right = a[:len(a)-lag], b[lag:]
-	default:
-		offset := -lag
-		if offset >= len(a) || offset >= len(b) {
-			return 0, 0, false
-		}
-		left, right = a[offset:], b[:len(b)-offset]
+	startA, startB := 0, 0
+	if lag > 0 {
+		startB = lag
+	} else if lag < 0 {
+		startA = -lag
 	}
-	if len(left) == 0 || len(right) == 0 {
+	if startA >= len(a) || startB >= len(b) {
 		return 0, 0, false
 	}
-	return normalisedDot(left, right)
+	overlap := len(a) - startA
+	if available := len(b) - startB; available < overlap {
+		overlap = available
+	}
+	if overlap <= 0 {
+		return 0, 0, false
+	}
+	return normalisedDot(a[startA:startA+overlap], b[startB:startB+overlap])
 }
 
 func normalisedDot(a, b []float64) (float64, int, bool) {
@@ -270,11 +289,17 @@ func normalisedDot(a, b []float64) (float64, int, bool) {
 	// level as a match at every lag.
 	var meanA, meanB float64
 	for index := 0; index < count; index++ {
+		if !isFinite(a[index]) || !isFinite(b[index]) {
+			return 0, 0, false
+		}
 		meanA += a[index]
 		meanB += b[index]
 	}
 	meanA /= float64(count)
 	meanB /= float64(count)
+	if !isFinite(meanA) || !isFinite(meanB) {
+		return 0, 0, false
+	}
 	var dot, sumA, sumB float64
 	for index := 0; index < count; index++ {
 		left := a[index] - meanA
@@ -283,10 +308,21 @@ func normalisedDot(a, b []float64) (float64, int, bool) {
 		sumA += left * left
 		sumB += right * right
 	}
-	if sumA == 0 || sumB == 0 {
+	if !isFinite(dot) || !isFinite(sumA) || !isFinite(sumB) {
+		return 0, 0, false
+	}
+	if sumA <= 0 || sumB <= 0 {
 		return 0, count, false
 	}
-	return dot / math.Sqrt(sumA*sumB), count, true
+	score := dot / math.Sqrt(sumA*sumB)
+	if !isFinite(score) {
+		return 0, 0, false
+	}
+	return score, count, true
+}
+
+func isFinite(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
 func abs(value int) int {

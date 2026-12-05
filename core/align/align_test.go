@@ -66,6 +66,36 @@ func TestCompareFindsPreparedOffsets(t *testing.T) {
 	}
 }
 
+func TestCompareUnequalLengthsWithNonZeroLag(t *testing.T) {
+	base := samples(12, 21)
+	padded := append(make([]float32, 2*testRate), base...)
+	for _, test := range []struct {
+		name string
+		a    Envelope
+		b    Envelope
+		want time.Duration
+	}{
+		{name: "positive", a: envelope(t, base), b: envelope(t, padded), want: 2 * time.Second},
+		{name: "negative", a: envelope(t, padded), b: envelope(t, base), want: -2 * time.Second},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result, err := Compare(test.a, test.b, Limits{MaxLag: 3 * time.Second})
+			if err != nil {
+				t.Fatalf("compare: %v", err)
+			}
+			if !result.Accepted {
+				t.Fatalf("offset %s was refused: %s", test.want, result.Reason)
+			}
+			if result.Offset != test.want {
+				t.Fatalf("offset = %s, want %s", result.Offset, test.want)
+			}
+			if result.Overlap != 12*time.Second {
+				t.Fatalf("overlap = %s, want 12s", result.Overlap)
+			}
+		})
+	}
+}
+
 func TestCompareRefusesDifferentContent(t *testing.T) {
 	result, err := Compare(envelope(t, samples(20, 1)), envelope(t, samples(20, 9)), Limits{MaxLag: 5 * time.Second})
 	if err != nil {
@@ -147,6 +177,84 @@ func TestCompareRefusesShortOverlap(t *testing.T) {
 	}
 	if !strings.Contains(result.Reason, "overlap") {
 		t.Fatalf("the refusal should name the overlap, got %q", result.Reason)
+	}
+}
+
+func TestCompareRejectsNonPositiveHopAndHugePrealloc(t *testing.T) {
+	values := make([]float64, 16)
+	for index := range values {
+		values[index] = float64(index % 3)
+	}
+	for _, hop := range []time.Duration{0, -time.Millisecond} {
+		_, err := Compare(Envelope{Hop: hop, Values: values}, Envelope{Hop: hop, Values: values}, Limits{})
+		if !errors.Is(err, core.ErrInvalid) {
+			t.Fatalf("hop %s returned %v", hop, err)
+		}
+	}
+
+	result, err := Compare(
+		Envelope{Hop: time.Nanosecond, Values: values},
+		Envelope{Hop: time.Nanosecond, Values: values},
+		Limits{MaxLag: 24 * time.Hour},
+	)
+	if err != nil {
+		t.Fatalf("a tiny hop with a huge lag must be capped before allocation: %v", err)
+	}
+	if result.Accepted {
+		t.Fatalf("a tiny hop without an independent candidate was accepted at %s", result.Offset)
+	}
+}
+
+func TestFromFloat32AndCompareRejectNaN(t *testing.T) {
+	pcm := make([]float32, 3*testRate/10)
+	for index := range pcm {
+		pcm[index] = 0.25
+	}
+	pcm[7] = float32(math.NaN())
+	pcm[8] = float32(math.Inf(1))
+	pcm[9] = float32(math.Inf(-1))
+	got, err := FromFloat32(pcm, testRate, DefaultHop)
+	if err != nil {
+		t.Fatalf("envelope with non-finite samples: %v", err)
+	}
+	for index, value := range got.Values {
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			t.Fatalf("frame %d is not finite: %v", index, value)
+		}
+	}
+
+	values := make([]float64, 16)
+	for index := range values {
+		values[index] = math.NaN()
+		values[index] += float64(index % 2)
+	}
+	_, err = Compare(
+		Envelope{Hop: DefaultHop, Values: values},
+		Envelope{Hop: DefaultHop, Values: values},
+		Limits{MaxLag: time.Second},
+	)
+	if !errors.Is(err, ErrNoSuggestion) {
+		t.Fatalf("non-finite envelopes returned %v, want ErrNoSuggestion", err)
+	}
+}
+
+func TestCompareShortMaxLagDoesNotFakeFullConfidence(t *testing.T) {
+	recording := envelope(t, samples(16, 33))
+	result, err := Compare(recording, recording, Limits{
+		MaxLag:     5 * time.Millisecond,
+		MinOverlap: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("compare: %v", err)
+	}
+	if result.Accepted {
+		t.Fatalf("a short search window was accepted at %s", result.Offset)
+	}
+	if result.Confidence != 0 {
+		t.Fatalf("a short search window reported confidence %.3f", result.Confidence)
+	}
+	if !strings.Contains(result.Reason, "edge") {
+		t.Fatalf("the refusal should name the search boundary, got %q", result.Reason)
 	}
 }
 

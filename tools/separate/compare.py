@@ -15,7 +15,10 @@ def read(path):
     with wave.open(path, "rb") as handle:
         rate = handle.getframerate()
         channels = handle.getnchannels()
+        width = handle.getsampwidth()
         raw = handle.readframes(handle.getnframes())
+    if width != 2:
+        raise SystemExit(f"{path}: only 16-bit PCM is supported, got {width * 8} bit")
     data = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
     if channels > 1:
         data = data.reshape(-1, channels).mean(axis=1)
@@ -42,8 +45,14 @@ def main():
     args = parser.parse_args()
 
     mix, rate = read(args.mix)
-    vocal, _ = read(args.vocal)
-    non_vocal, _ = read(args.non_vocal)
+    vocal, vocal_rate = read(args.vocal)
+    non_vocal, non_vocal_rate = read(args.non_vocal)
+    if vocal_rate != rate or non_vocal_rate != rate:
+        raise SystemExit("input WAV files must use the same sample rate")
+    length = min(len(mix), len(vocal), len(non_vocal))
+    mix = mix[:length]
+    vocal = vocal[:length]
+    non_vocal = non_vocal[:length]
     print(f"rate {rate} mix {len(mix) / rate:.2f}s")
     for name, signal in (("mix", mix), ("vocal", vocal), ("non-vocal", non_vocal)):
         print(f"{name:10s} rms {rms(signal):.4f}")

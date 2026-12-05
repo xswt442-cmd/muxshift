@@ -124,7 +124,9 @@ def run_model(session, spec):
 
 
 def separate(session, mix, overlap):
-    step = int((1.0 - overlap) * CHUNK) if overlap else CHUNK
+    if not 0.0 <= overlap < 1.0:
+        raise ValueError("overlap must be in [0.0, 1.0)")
+    step = max(2, int((1.0 - overlap) * CHUNK) & ~1)
     pad = GEN + TRIM - (mix.shape[-1] % GEN)
     mixture = np.concatenate((np.zeros((2, TRIM), dtype=np.float32), mix,
                               np.zeros((2, pad), dtype=np.float32)), axis=1)
@@ -144,7 +146,7 @@ def separate(session, mix, overlap):
         chunk_times.append(time.perf_counter() - begin)
         wave_out = istft(stem)
         if overlap:
-            window_out = np.hanning(even(actual))[None, :]
+            window_out = np.hanning(actual)[None, :]
             wave_out = wave_out[:, :actual] * window_out
             divider[0, :, start:end] += window_out
         else:
@@ -154,10 +156,6 @@ def separate(session, mix, overlap):
     stem = (result / np.maximum(divider, 1e-8))[0][:, TRIM:-TRIM]
     stem = stem[:, :mix.shape[-1]]
     return stem, chunk_times, chunks
-
-
-def even(value):
-    return value if value % 2 == 0 else value + 1
 
 
 def main():
@@ -172,6 +170,8 @@ def main():
     args = parser.parse_args()
 
     started = time.perf_counter()
+    if not 0.0 <= args.overlap < 1.0:
+        parser.error("--overlap must be in [0.0, 1.0)")
     if not os.path.exists(args.model):
         raise SystemExit(f"model file {args.model} is missing; this repository does not ship weights")
     mix = decode(args.input, args.rate, args.seconds)
@@ -193,8 +193,8 @@ def main():
 
     non_vocal = mix - vocal
     os.makedirs(args.out_dir, exist_ok=True)
-    vocal_path = f"{args.out_dir}\\vocal.wav"
-    non_vocal_path = f"{args.out_dir}\\non_vocal.wav"
+    vocal_path = os.path.join(args.out_dir, "vocal.wav")
+    non_vocal_path = os.path.join(args.out_dir, "non_vocal.wav")
     write_wav(vocal_path, args.rate, vocal)
     write_wav(non_vocal_path, args.rate, non_vocal)
     seconds = mix.shape[-1] / args.rate

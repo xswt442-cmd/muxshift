@@ -8,6 +8,7 @@ accepted offset.
 
 import argparse
 import json
+import math
 import sys
 import time
 import wave
@@ -52,23 +53,33 @@ def normalise(values):
 
 
 def correlate(a, b, max_lag):
-    """Return (lag, peak, runner_up); positive lag means b is later than a."""
+    """Return (lag, peak, runner_up, has_runner); positive lag means b is later."""
+    if max_lag < 0:
+        raise ValueError("max_lag must be non-negative")
     a = normalise(a)
     b = normalise(b)
-    size = 1 << int(np.ceil(np.log2(len(a) + len(b))))
+    size = 1 << int(np.ceil(np.log2(2 * max(len(a), len(b)) - 1)))
     spectrum = np.fft.rfft(a, size) * np.conj(np.fft.rfft(b, size))
     correlation = np.fft.irfft(spectrum, size)
-    correlation = np.concatenate((correlation[-max_lag:], correlation[: max_lag + 1]))
-    lags = np.arange(-max_lag, max_lag + 1)
+    all_lags = np.arange(-max_lag, max_lag + 1)
+    # Positive shifts consume a, while negative shifts consume b.
+    valid = (
+        ((all_lags >= 0) & (all_lags < len(a)))
+        | ((all_lags < 0) & (all_lags >= 1 - len(b)))
+    )
+    lags = all_lags[valid]
+    correlation = correlation[lags]
     scores = correlation / min(len(a), len(b))
     order = np.argsort(scores)[::-1]
     peak = int(order[0])
     runner = 0.0
+    has_runner = False
     for index in order[1:]:
         if abs(lags[index] - lags[peak]) > 50:  # skip the shoulder of the same peak
             runner = float(scores[index])
+            has_runner = True
             break
-    return int(lags[peak]), float(scores[peak]), runner
+    return int(lags[peak]), float(scores[peak]), runner, has_runner
 
 
 def main():
@@ -82,6 +93,13 @@ def main():
     parser.add_argument("--hop", type=int, default=HOP)
     args = parser.parse_args()
 
+    if args.decimate < 1:
+        parser.error("--decimate must be at least 1")
+    if not math.isfinite(args.max_lag) or args.max_lag < 0:
+        parser.error("--max-lag must be a finite non-negative number")
+    if args.hop <= 0:
+        parser.error("--hop must be positive")
+
     started = time.perf_counter()
     a = envelope(read_mono(args.a), args.hop)
     b = envelope(read_mono(args.b), args.hop)
@@ -90,15 +108,26 @@ def main():
         a = a[:keep].reshape(-1, args.decimate).mean(axis=1)
         keep = (len(b) // args.decimate) * args.decimate
         b = b[:keep].reshape(-1, args.decimate).mean(axis=1)
-    max_lag = max(1, int(args.max_lag * RATE / args.hop / args.decimate))
-    lag, peak, runner = correlate(a, b, max_lag)
-    seconds = -lag * args.hop / RATE * args.decimate
-    confidence = 0.0 if peak <= 0 else max(0.0, 1.0 - runner / peak)
-
     if len(a) < 2 or len(b) < 2:
-        accepted, reason = False, "one side has less than 20 ms of audio"
-    elif peak < args.min_peak:
+        raise SystemExit("both inputs must contain at least 20 ms of audio")
+    max_lag_limit = max(len(a), len(b)) - 1
+    limit_seconds = max_lag_limit * args.hop * args.decimate / RATE
+    if args.max_lag >= limit_seconds:
+        max_lag = max_lag_limit
+    else:
+        max_lag = int(args.max_lag * RATE / (args.hop * args.decimate))
+    lag, peak, runner, has_runner = correlate(a, b, max_lag)
+    seconds = -lag * args.hop / RATE * args.decimate
+    confidence = (
+        min(1.0, max(0.0, 1.0 - runner / peak))
+        if peak > 0 and has_runner
+        else 0.0
+    )
+
+    if peak < args.min_peak:
         accepted, reason = False, f"peak {peak:.3f} is below {args.min_peak:.2f}: no shared content"
+    elif not has_runner:
+        accepted, reason = False, "no independent candidate was found"
     elif confidence < args.min_confidence:
         accepted, reason = False, (
             f"confidence {confidence:.3f} is below {args.min_confidence:.2f}: "

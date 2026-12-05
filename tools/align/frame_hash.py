@@ -8,6 +8,7 @@ alternative to audio matching for silent or differently commented streams.
 
 import argparse
 import json
+import math
 import subprocess
 import sys
 
@@ -39,14 +40,14 @@ def thumbnails(path, rate, start, seconds):
 
 
 def mean_correlation(a, b, lag):
-    if lag >= 0:
-        left, right = a[: len(a) - lag], b[lag:]
-    else:
-        left, right = a[-lag:], b[: len(b) + lag]
-    count = min(len(left), len(right))
-    if count < 8:
+    start_a = max(0, -lag)
+    start_b = max(0, lag)
+    overlap = min(len(a) - start_a, len(b) - start_b)
+    if overlap < 8:
         return None, 0
-    return float(np.mean(np.sum(left[:count] * right[:count], axis=1))), count
+    left = a[start_a:start_a + overlap]
+    right = b[start_b:start_b + overlap]
+    return float(np.mean(np.sum(left * right, axis=1))), overlap
 
 
 def main():
@@ -63,18 +64,32 @@ def main():
     parser.add_argument("--min-sharpness", type=float, default=0.25)
     args = parser.parse_args()
 
+    if not math.isfinite(args.fps) or args.fps <= 0:
+        parser.error("--fps must be a finite positive number")
+    if not math.isfinite(args.max_lag) or args.max_lag < 0:
+        parser.error("--max-lag must be a finite non-negative number")
+
     a = thumbnails(args.a, args.fps, args.a_start, args.a_seconds)
     b = thumbnails(args.b, args.fps, args.b_start, args.b_seconds)
-    max_lag = int(args.max_lag * args.fps)
     if len(a) < 8 or len(b) < 8:
         print(json.dumps({"accepted": False, "reason": "not enough frames were sampled"}))
         return 1
+    max_lag_limit = max(len(a), len(b)) - 1
+    requested_max_lag = args.max_lag * args.fps
+    max_lag = (
+        max_lag_limit
+        if requested_max_lag >= max_lag_limit
+        else int(requested_max_lag)
+    )
 
     scored = []
     for lag in range(-max_lag, max_lag + 1):
         correlation, count = mean_correlation(a, b, lag)
         if correlation is not None:
             scored.append((correlation, lag, count))
+    if not scored:
+        print(json.dumps({"accepted": False, "reason": "no overlapping frames were found"}))
+        return 1
     scored.sort(reverse=True)
     best = scored[0]
     runner = next((item[0] for item in scored[1:] if abs(item[1] - best[1]) > 2), -1.0)

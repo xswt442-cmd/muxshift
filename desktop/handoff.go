@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -23,13 +24,20 @@ import (
 )
 
 const (
-	handoffBodyLimit = 8 << 10
-	handoffPairTTL   = 2 * time.Minute
+	handoffBodyLimit        = 8 << 10
+	handoffPairTTL          = 2 * time.Minute
+	handoffPairFailureLimit = 5
+	handoffPairFailureDelay = 200 * time.Millisecond
+	pinnedExtensionOrigin   = "chrome-extension://agacmebmmcbkclbblmekgdkfcehehccl"
 )
 
+var handoffRandomRead = rand.Read
+
 type handoffServer struct {
-	addr   string
-	secret string
+	addr          string
+	secret        string
+	allowedOrigin string
+	closeDone     <-chan struct{}
 	// add is the window's own add command, handed in when the listener starts so
 	// an accepted address takes exactly the path the chooser's Add takes.
 	add func(string) commandResult
@@ -40,7 +48,10 @@ type handoffServer struct {
 	mu     sync.Mutex
 	code   string
 	expiry time.Time
-	server *http.Server
+	// pairFailures counts consecutive wrong guesses for the current code. Five
+	// failures expire it until the person asks for a new code.
+	pairFailures int
+	server       *http.Server
 }
 
 // startHandoff listens on the loopback address the extension is told about. A
@@ -60,8 +71,20 @@ func startHandoff(a *appState, port int) (*handoffServer, error) {
 		listener.Close()
 		return nil, err
 	}
-	h := &handoffServer{addr: listener.Addr().String(), secret: secret, add: a.handoffAdd, onMain: mygoRunOnMain}
-	h.rotate()
+	h := &handoffServer{
+		addr:          listener.Addr().String(),
+		secret:        secret,
+		allowedOrigin: pinnedExtensionOrigin,
+		closeDone:     a.closeDone,
+		add:           a.handoffAdd,
+	}
+	if a.window != nil {
+		h.onMain = a.window.Update
+	}
+	if _, err := h.rotatePairCode(); err != nil {
+		listener.Close()
+		return nil, err
+	}
 	h.server = &http.Server{
 		Handler:           h.routes(),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -98,15 +121,23 @@ func (h *handoffServer) stop() {
 
 // rotate makes a new pairing code, valid for a short while.
 func (h *handoffServer) rotate() string {
-	code, err := randomDigits(6)
-	if err != nil {
-		code = "000000"
-	}
-	h.mu.Lock()
-	h.code = code
-	h.expiry = time.Now().Add(handoffPairTTL)
-	h.mu.Unlock()
+	code, _ := h.rotatePairCode()
 	return code
+}
+
+func (h *handoffServer) rotatePairCode() (string, error) {
+	code, err := randomDigits(6)
+	h.mu.Lock()
+	h.pairFailures = 0
+	if err != nil {
+		h.code = ""
+		h.expiry = time.Time{}
+	} else {
+		h.code = code
+		h.expiry = time.Now().Add(handoffPairTTL)
+	}
+	h.mu.Unlock()
+	return code, err
 }
 
 // codeLine is what the diagnostics page shows: where the listener is and which
@@ -134,15 +165,19 @@ func (h *handoffServer) localOnly(next http.Handler) http.Handler {
 			http.Error(w, "this listener only answers its own address", http.StatusForbidden)
 			return
 		}
-		if origin := r.Header.Get("Origin"); origin != "" && !strings.HasPrefix(origin, "chrome-extension://") {
-			http.Error(w, "only the MuxShift extension may call this listener", http.StatusForbidden)
-			return
+		origin := r.Header.Get("Origin")
+		allowedOrigin := h.allowedOrigin
+		if allowedOrigin == "" {
+			allowedOrigin = pinnedExtensionOrigin
 		}
 		// The extension's pages send a JSON post and one extra header, so the
 		// browser asks about the request first and then checks the answer. Both
 		// halves are allowed only for the extension's own origin.
-		origin := r.Header.Get("Origin")
-		if strings.HasPrefix(origin, "chrome-extension://") {
+		if origin != "" {
+			if origin != allowedOrigin {
+				http.Error(w, "only the MuxShift extension may call this listener", http.StatusForbidden)
+				return
+			}
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-MuxShift-Handoff")
 			w.Header().Set("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
@@ -183,13 +218,22 @@ func (h *handoffServer) pair(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	now := time.Now()
+	code := strings.TrimSpace(body.Code)
 	h.mu.Lock()
-	ok := time.Now().Before(h.expiry) && strings.TrimSpace(body.Code) == h.code
+	ok := now.Before(h.expiry) && subtle.ConstantTimeCompare([]byte(code), []byte(h.code)) == 1
 	if ok {
-		h.expiry = time.Now().Add(-time.Second)
+		h.expiry = now.Add(-time.Second)
+		h.pairFailures = 0
+	} else if h.code != "" && now.Before(h.expiry) {
+		h.pairFailures++
+		if h.pairFailures >= handoffPairFailureLimit {
+			h.expiry = now.Add(-time.Second)
+		}
 	}
 	h.mu.Unlock()
 	if !ok {
+		time.Sleep(handoffPairFailureDelay)
 		http.Error(w, "that is not the pairing code this window is showing, or it has expired", http.StatusForbidden)
 		return
 	}
@@ -219,27 +263,56 @@ func (h *handoffServer) importAddress(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a browser can only hand over an http or https address", http.StatusBadRequest)
 		return
 	}
-	if parsed, err := url.Parse(address); err != nil || parsed.Host == "" {
+	if parsed, err := url.Parse(address); err != nil || parsed.Hostname() == "" {
 		http.Error(w, "the address names no host", http.StatusBadRequest)
 		return
 	} else if parsed.User != nil {
 		http.Error(w, "addresses with a user name are not read", http.StatusBadRequest)
 		return
 	}
+	if h.closeDone != nil {
+		select {
+		case <-h.closeDone:
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+				"accepted": false,
+				"reason":   "the window closed before the address could be added",
+			})
+			return
+		default:
+		}
+	}
 	var out commandResult
 	if h.onMain == nil {
 		// Tests have no window loop; the product always has one.
 		out = h.add(address)
 	} else {
-		done := make(chan struct{})
+		done := make(chan commandResult, 1)
+		ctx := r.Context()
 		h.onMain(func() {
-			out = h.add(address)
-			close(done)
+			select {
+			case <-ctx.Done():
+				return
+			case <-h.closeDone:
+				return
+			default:
+			}
+			done <- h.add(address)
 		})
-		<-done
+		select {
+		case out = <-done:
+		case <-r.Context().Done():
+			http.Error(w, "the browser stopped waiting for the handoff", http.StatusRequestTimeout)
+			return
+		case <-h.closeDone:
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+				"accepted": false,
+				"reason":   "the window closed before the address could be added",
+			})
+			return
+		}
 	}
 	if out.Err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"accepted": false, "reason": out.Err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]any{"accepted": false, "reason": redactSecrets(out.Err.Error())})
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"accepted": true, "message": out.Message})
@@ -248,13 +321,17 @@ func (h *handoffServer) importAddress(w http.ResponseWriter, r *http.Request) {
 // handoffAdd is the one path an accepted handoff takes: the same add command the
 // window's own chooser uses. It runs on the draw thread like every other command.
 func (a *appState) handoffAdd(address string) commandResult {
+	if a.closed {
+		return commandResult{Err: fmt.Errorf("the window closed before the address could be added")}
+	}
 	result := a.runCommand(command{Kind: commandAdd, URI: address})
 	a.report(result)
 	return result
 }
 
 func readJSON(r *http.Request, into any) error {
-	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || !strings.EqualFold(mediaType, "application/json") {
 		return fmt.Errorf("the body must be application/json")
 	}
 	data, err := io.ReadAll(io.LimitReader(r.Body, handoffBodyLimit+1))
@@ -279,20 +356,23 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 
 func randomHex(n int) (string, error) {
 	buf := make([]byte, n)
-	if _, err := rand.Read(buf); err != nil {
+	if _, err := handoffRandomRead(buf); err != nil {
 		return "", fmt.Errorf("no randomness for the handoff token: %w", err)
 	}
 	return hex.EncodeToString(buf), nil
 }
 
 func randomDigits(n int) (string, error) {
-	buf := make([]byte, n)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	digits := make([]byte, n)
-	for i, b := range buf {
-		digits[i] = '0' + b%10
+	digits := make([]byte, 0, n)
+	var b [1]byte
+	for len(digits) < n {
+		if _, err := handoffRandomRead(b[:]); err != nil {
+			return "", fmt.Errorf("no randomness for the handoff code: %w", err)
+		}
+		if b[0] >= 250 {
+			continue
+		}
+		digits = append(digits, '0'+b[0]%10)
 	}
 	return string(digits), nil
 }

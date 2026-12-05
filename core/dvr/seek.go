@@ -185,25 +185,37 @@ func (p SeekPlan) Matches(sources []SeekSource) error {
 		return fmt.Errorf("the plan no longer holds: %w", err)
 	}
 	if len(fresh.identities) != len(p.identities) {
-		return fmt.Errorf("the plan no longer holds: it named %d sources, %d are offered",
-			len(p.identities), len(fresh.identities))
+		return fmt.Errorf("%w: the plan no longer holds: it named %d sources, %d are offered",
+			ErrNotAuthorized, len(p.identities), len(fresh.identities))
 	}
 	if len(fresh.hops) != len(p.hops) {
-		return fmt.Errorf("the plan no longer holds: it decided %d hops, %d are needed",
-			len(p.hops), len(fresh.hops))
+		return fmt.Errorf("%w: the plan no longer holds: it decided %d hops, %d are needed",
+			ErrNotAuthorized, len(p.hops), len(fresh.hops))
 	}
 	for _, was := range p.identities {
 		now, ok := fresh.identity(was.Source)
 		if !ok {
-			return fmt.Errorf("the plan no longer holds: %s is no longer offered", was.Source)
+			return fmt.Errorf("%w: the plan no longer holds: %s is no longer offered",
+				ErrNotAuthorized, was.Source)
 		}
 		if now != was {
-			return fmt.Errorf("the plan no longer holds: %s %s", was.Source, explainIdentity(was, now))
+			return fmt.Errorf("%w: the plan no longer holds: %s %s",
+				ErrNotAuthorized, was.Source, explainIdentity(was, now))
 		}
 	}
-	for index, was := range p.hops {
-		if fresh.hops[index] != was {
-			return fmt.Errorf("the plan no longer holds: the hop for %s was recalculated", was.Source)
+	freshHops := make(map[core.SourceID]SeekHop, len(fresh.hops))
+	for _, hop := range fresh.hops {
+		freshHops[hop.Source] = hop
+	}
+	for _, was := range p.hops {
+		now, ok := freshHops[was.Source]
+		if !ok {
+			return fmt.Errorf("%w: the plan no longer holds: %s is no longer offered",
+				ErrNotAuthorized, was.Source)
+		}
+		if now != was {
+			return fmt.Errorf("%w: the plan no longer holds: the hop for %s was recalculated",
+				ErrNotAuthorized, was.Source)
 		}
 	}
 	return nil
@@ -242,9 +254,9 @@ func planHop(event time.Duration, source SeekSource) (SeekHop, error) {
 	if err := sameClock(source); err != nil {
 		return SeekHop{}, err
 	}
-	if !source.Range.Contains(source.Anchor.Interval.Start) {
-		return SeekHop{}, fmt.Errorf("the anchor was measured at %s, which this buffer no longer holds (%s); the media it measured was evicted",
-			source.Anchor.Interval.Start, source.Range)
+	if !source.Range.Contains(source.Anchor.Interval.Start) || !source.Range.Contains(source.Anchor.BufferStart) {
+		return SeekHop{}, fmt.Errorf("the anchor was measured over %s at %s, which this buffer no longer holds (%s); the media it measured was evicted",
+			source.Anchor.Interval, source.Anchor.BufferStart, source.Range)
 	}
 	recording := source.Recording
 	if recording.ID == "" || recording.Path == "" {
@@ -253,6 +265,11 @@ func planHop(event time.Duration, source SeekSource) (SeekHop, error) {
 	if content < recording.StartBufferTime || content >= recording.EndBufferTime {
 		return SeekHop{}, fmt.Errorf("content %s is outside the recording's %s..%s; that file was cut around another moment",
 			content, recording.StartBufferTime, recording.EndBufferTime)
+	}
+	position, ok := subTime(content, recording.StartBufferTime)
+	if !ok {
+		return SeekHop{}, fmt.Errorf("content %s minus recording start %s cannot be represented",
+			content, recording.StartBufferTime)
 	}
 	return SeekHop{
 		Source:      source.Source,
@@ -263,7 +280,7 @@ func planHop(event time.Duration, source SeekSource) (SeekHop, error) {
 		Basis:       source.Alignment.Basis,
 		Generation:  source.PlayerGeneration,
 		Content:     content,
-		Position:    content - recording.StartBufferTime,
+		Position:    position,
 	}, nil
 }
 
@@ -312,27 +329,25 @@ func sameClock(source SeekSource) error {
 // addTime adds two durations and reports whether the result fits. The Core
 // timeline refuses overflow the same way; a seek must not wrap around.
 func addTime(one, two time.Duration) (time.Duration, bool) {
-	sum := one + two
-	if (two > 0 && sum < one) || (two < 0 && sum > one) {
+	if two > 0 && one > math.MaxInt64-two {
 		return 0, false
 	}
-	if one > 0 && two > 0 && one > math.MaxInt64-two {
+	if two < 0 && one < math.MinInt64-two {
 		return 0, false
 	}
-	return sum, true
+	return one + two, true
 }
 
 // subTime subtracts one duration from another and reports whether the result
 // fits, so a mapping cannot wrap around and look like an ordinary time.
 func subTime(one, two time.Duration) (time.Duration, bool) {
-	difference := one - two
-	if (two > 0 && difference > one) || (two < 0 && difference < one) {
+	if two < 0 && one > math.MaxInt64+two {
 		return 0, false
 	}
-	if one < 0 && two > 0 && one < math.MinInt64+two {
+	if two > 0 && one < math.MinInt64+two {
 		return 0, false
 	}
-	return difference, true
+	return one - two, true
 }
 
 // sourceIdentity is everything a decision leaned on, in a comparable shape.

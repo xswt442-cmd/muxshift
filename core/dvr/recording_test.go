@@ -130,6 +130,36 @@ func TestRecordingMapsPositionsBothWays(t *testing.T) {
 	}
 }
 
+func TestRecordingAndAnchorRejectOverflowAndUnmeasuredIntervals(t *testing.T) {
+	positionRecorder := Recording{
+		ID:              "rec-overflow",
+		Path:            "rec-overflow.ts",
+		StartBufferTime: math.MinInt64,
+		EndBufferTime:   math.MaxInt64,
+	}
+	if _, err := positionRecorder.Position(math.MaxInt64); !errors.Is(err, ErrNoRange) {
+		t.Fatalf("Position overflow = %v, want ErrNoRange", err)
+	}
+
+	anchor := Anchor{
+		Source:         "source-overflow",
+		Epoch:          1,
+		BufferInstance: "buffer-overflow",
+		BufferStart:    0,
+		MediaStart:     math.MaxInt64,
+		Interval:       Range{Start: 0, End: 2},
+		MeasuredAt:     time.Now(),
+	}
+	if _, err := anchor.MediaTime(time.Second); !errors.Is(err, ErrNoAnchor) {
+		t.Fatalf("MediaTime overflow = %v, want ErrNoAnchor", err)
+	}
+
+	anchor.BufferStart = 2
+	if _, err := anchor.ContentTime(time.Second); !errors.Is(err, ErrNoAnchor) {
+		t.Fatalf("ContentTime with the measurement outside its interval = %v, want ErrNoAnchor", err)
+	}
+}
+
 func TestSourceMediaTimeNeedsAMeasuredAnchor(t *testing.T) {
 	buffer, _, _ := recBuffer(t, "source-2")
 	recording, err := buffer.Record(2 * time.Second)

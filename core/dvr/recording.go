@@ -114,7 +114,12 @@ func (r Recording) BufferTime(position time.Duration) (time.Duration, error) {
 		return 0, fmt.Errorf("%w: position %s in %s is outside a recording of %s",
 			ErrNoRange, position.Round(time.Millisecond), r.name(), r.Duration().Round(time.Millisecond))
 	}
-	return r.StartBufferTime + position, nil
+	buffer, ok := addTime(r.StartBufferTime, position)
+	if !ok {
+		return 0, fmt.Errorf("%w: position %s plus recording start %s cannot be represented",
+			ErrNoRange, position, r.StartBufferTime)
+	}
+	return buffer, nil
 }
 
 // Position maps a buffer time back to a position inside the file.
@@ -124,7 +129,12 @@ func (r Recording) Position(at time.Duration) (time.Duration, error) {
 			ErrNoRange, at.Round(time.Millisecond), r.name(),
 			r.StartBufferTime.Round(time.Millisecond), r.EndBufferTime.Round(time.Millisecond))
 	}
-	return at - r.StartBufferTime, nil
+	position, ok := subTime(at, r.StartBufferTime)
+	if !ok {
+		return 0, fmt.Errorf("%w: %s minus recording start %s cannot be represented",
+			ErrNoRange, at, r.StartBufferTime)
+	}
+	return position, nil
 }
 
 // clockMatch checks that the anchor was measured for this very recording's
@@ -178,7 +188,17 @@ func (a Anchor) MediaTime(at time.Duration) (time.Duration, error) {
 	if err := a.explains(at); err != nil {
 		return 0, fmt.Errorf("%w: %v", ErrNoAnchor, err)
 	}
-	return a.MediaStart + (at - a.BufferStart), nil
+	delta, ok := subTime(at, a.BufferStart)
+	if !ok {
+		return 0, fmt.Errorf("%w: buffer time %s minus anchor start %s cannot be represented",
+			ErrNoAnchor, at, a.BufferStart)
+	}
+	media, ok := addTime(a.MediaStart, delta)
+	if !ok {
+		return 0, fmt.Errorf("%w: media time %s plus %s cannot be represented",
+			ErrNoAnchor, a.MediaStart, delta)
+	}
+	return media, nil
 }
 
 // ContentTime maps a buffer time to the source's content clock, which is what
@@ -213,6 +233,11 @@ func (a Anchor) explains(at time.Duration) error {
 	if a.Interval.End <= a.Interval.Start {
 		return fmt.Errorf("the anchor for %s states no interval, so it cannot explain %s",
 			a.Source, at.Round(time.Millisecond))
+	}
+	if !a.Interval.Contains(a.BufferStart) {
+		return fmt.Errorf("the anchor for %s was measured at %s, outside its stated interval %s..%s",
+			a.Source, a.BufferStart.Round(time.Millisecond),
+			a.Interval.Start.Round(time.Millisecond), a.Interval.End.Round(time.Millisecond))
 	}
 	if at < a.Interval.Start || at >= a.Interval.End {
 		return fmt.Errorf("%s is outside %s..%s, the interval the anchor for %s explains",

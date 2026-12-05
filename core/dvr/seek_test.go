@@ -475,3 +475,50 @@ func TestPlanSeekRefusesAnUnnamedBufferInstance(t *testing.T) {
 		t.Fatalf("err = %v, want a refusal naming the missing buffer", err)
 	}
 }
+
+func TestPlanSeekRefusesRecordingPositionOverflow(t *testing.T) {
+	source := seekSource("source-1", 1, "buf-a", 0, math.MinInt64, time.Second)
+	source.Range = Range{Start: math.MinInt64, End: time.Second, Epoch: 1}
+	source.Anchor.Interval = Range{Start: math.MinInt64, End: time.Second}
+	source.Anchor.BufferStart = math.MinInt64
+
+	_, err := PlanSeek(0, []SeekSource{source})
+	if !errors.Is(err, ErrNotAuthorized) {
+		t.Fatalf("err = %v, want ErrNotAuthorized", err)
+	}
+	if !strings.Contains(err.Error(), "cannot be represented") {
+		t.Fatalf("err = %v, want it to name the overflow", err)
+	}
+}
+
+func TestPlanSeekRequiresAnchorMeasurementInsideBufferRange(t *testing.T) {
+	source := seekSource("source-1", 1, "buf-a", 0, 6*time.Second, 30*time.Second)
+	source.Anchor.Interval = Range{Start: 0, End: 31 * time.Second}
+	source.Anchor.BufferStart = 0
+
+	_, err := PlanSeek(6*time.Second, []SeekSource{source})
+	if !errors.Is(err, ErrNotAuthorized) {
+		t.Fatalf("err = %v, want ErrNotAuthorized", err)
+	}
+	if !strings.Contains(err.Error(), "evicted") {
+		t.Fatalf("err = %v, want it to say the measured media is no longer held", err)
+	}
+}
+
+func TestSeekPlanMatchesIsOrderIndependentAndWrapsErrNotAuthorized(t *testing.T) {
+	first := seekSource("source-1", 1, "buf-a", 1466667*time.Microsecond, 0, 30*time.Second)
+	second := seekSource("source-2", 1, "buf-b", 5466667*time.Microsecond, 0, 30*time.Second)
+	plan, err := PlanSeek(6*time.Second, []SeekSource{first, second})
+	if err != nil {
+		t.Fatalf("PlanSeek: %v", err)
+	}
+	if err := plan.Matches([]SeekSource{second, first}); err != nil {
+		t.Fatalf("Matches rejected the same sources in another order: %v", err)
+	}
+
+	second.Anchor.MediaStart += time.Second
+	err = plan.Matches([]SeekSource{second, first})
+	if !errors.Is(err, ErrNotAuthorized) {
+		t.Fatalf("stale plan error = %v, want wrapped ErrNotAuthorized", err)
+	}
+}

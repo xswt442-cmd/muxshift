@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"time"
@@ -24,6 +25,8 @@ var (
 	ErrResponse = errors.New("unexpected playlist response")
 	// ErrPlaylistTooLarge reports a playlist body over maxPlaylistSize.
 	ErrPlaylistTooLarge = errors.New("playlist exceeds the size limit")
+	// ErrResponseTooLarge reports a media response over the probe size limit.
+	ErrResponseTooLarge = errors.New("media response exceeds the size limit")
 	// ErrNoSegments reports a media playlist that lists no segment.
 	ErrNoSegments = errors.New("media playlist has no segments")
 	// ErrMasterPlaylist reports a multivariant playlist where a media playlist
@@ -134,7 +137,7 @@ func fetchPlaylist(ctx context.Context, endpoint *url.URL, opts Options) ([]byte
 	address := StripAddress(endpoint.String())
 	resp, err := opts.client(endpoint).Do(req)
 	if err != nil {
-		return nil, nil, readFailure("read playlist "+address, err)
+		return nil, nil, readFailureWithContext(ctx, "read playlist "+address, err)
 	}
 	defer resp.Body.Close()
 
@@ -144,7 +147,7 @@ func fetchPlaylist(ctx context.Context, endpoint *url.URL, opts Options) ([]byte
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxPlaylistSize+1))
 	if err != nil {
-		return nil, nil, readFailure("read playlist "+address, err)
+		return nil, nil, readFailureWithContext(ctx, "read playlist "+address, err)
 	}
 	if len(body) > maxPlaylistSize {
 		return nil, nil, fmt.Errorf("%w: %s", ErrPlaylistTooLarge, address)
@@ -155,24 +158,32 @@ func fetchPlaylist(ctx context.Context, endpoint *url.URL, opts Options) ([]byte
 // describe turns the decoded playlist into the Core-facing description.
 func describe(base *url.URL, media *playlist.Media) (Info, error) {
 	info := Info{
-		URI:            base.Redacted(),
-		Kind:           KindMedia,
-		Version:        media.Version,
-		TargetDuration: time.Duration(media.TargetDuration) * time.Second,
-		MediaSequence:  media.MediaSequence,
-		EndList:        media.Endlist,
+		URI:           base.Redacted(),
+		Kind:          KindMedia,
+		Version:       media.Version,
+		MediaSequence: media.MediaSequence,
+		EndList:       media.Endlist,
 	}
+	targetDuration, err := secondsToDuration(int64(media.TargetDuration))
+	if err != nil {
+		return info, fmt.Errorf("playlist %s target duration: %w", StripAddress(base.String()), err)
+	}
+	info.TargetDuration = targetDuration
 	if len(media.Segments) == 0 {
 		return info, fmt.Errorf("%w: %s", ErrNoSegments, StripAddress(base.String()))
 	}
 
 	for i, seg := range media.Segments {
+		sequence, err := addMediaSequence(media.MediaSequence, i)
+		if err != nil {
+			return info, fmt.Errorf("playlist %s media sequence %d plus segment index %d: %w", StripAddress(base.String()), media.MediaSequence, i, err)
+		}
 		resolved := seg.URI
 		if rel, err := url.Parse(seg.URI); err == nil {
 			resolved = base.ResolveReference(rel).String()
 		}
 		item := Segment{
-			Sequence:      media.MediaSequence + i,
+			Sequence:      sequence,
 			Duration:      seg.Duration,
 			URI:           resolved,
 			Discontinuity: seg.Discontinuity,
@@ -182,8 +193,37 @@ func describe(base *url.URL, media *playlist.Media) (Info, error) {
 			item.ProgramDateTime = *seg.DateTime
 			item.HasProgramDateTime = true
 		}
-		info.Duration += item.Duration
+		total, err := addPlaylistDuration(info.Duration, item.Duration)
+		if err != nil {
+			return info, fmt.Errorf("playlist %s total duration: %w", StripAddress(base.String()), err)
+		}
+		info.Duration = total
 		info.Segments = append(info.Segments, item)
 	}
 	return info, nil
+}
+
+func secondsToDuration(seconds int64) (time.Duration, error) {
+	const nanosecondsPerSecond = int64(time.Second)
+	if seconds > math.MaxInt64/nanosecondsPerSecond || seconds < math.MinInt64/nanosecondsPerSecond {
+		return 0, core.ErrTimeRange
+	}
+	return time.Duration(seconds * nanosecondsPerSecond), nil
+}
+
+func addPlaylistDuration(a, b time.Duration) (time.Duration, error) {
+	if b > 0 && a > math.MaxInt64-b {
+		return 0, core.ErrTimeRange
+	}
+	if b < 0 && a < math.MinInt64-b {
+		return 0, core.ErrTimeRange
+	}
+	return a + b, nil
+}
+
+func addMediaSequence(sequence, index int) (int, error) {
+	if index > 0 && sequence > math.MaxInt-index {
+		return 0, core.ErrInvalid
+	}
+	return sequence + index, nil
 }

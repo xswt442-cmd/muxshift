@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestReadFailureDoesNotRetainSignedAddress(t *testing.T) {
@@ -40,9 +41,42 @@ func TestStripAddressKeepsTheNameAndDropsTheSecret(t *testing.T) {
 	if got := StripAddress(""); got != "" {
 		t.Fatalf("empty address = %q", got)
 	}
+	if got, want := StripAddress("https://cdn.example.com/live/index.m3u8#"), "https://cdn.example.com/live/index.m3u8"; got != want {
+		t.Fatalf("empty fragment: got %q, want %q", got, want)
+	}
 	address := "https://user:fixture-secret@example.test/@channel/live.m3u8?token=fixture-query#fixture-fragment"
 	if got, want := StripAddress(address), "https://example.test/@channel/live.m3u8"; got != want {
 		t.Fatalf("address with @ in path: got %q, want %q", got, want)
+	}
+}
+
+func TestStripAddressHandlesQuestionAndHashInPassword(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		address string
+		want    string
+	}{
+		{
+			name:    "question mark in password",
+			address: "https://user:p?ss@cdn.example.com/live/index.m3u8?token=fixture",
+			want:    "https://cdn.example.com/live/index.m3u8",
+		},
+		{
+			name:    "hash in password",
+			address: "https://user:p#ss@cdn.example.com/live/index.m3u8?token=fixture",
+			want:    "https://cdn.example.com/live/index.m3u8",
+		},
+		{
+			name:    "scheme relative",
+			address: "//user:password@cdn.example.com/live/index.m3u8?token=fixture",
+			want:    "//cdn.example.com/live/index.m3u8",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := StripAddress(test.address); got != test.want {
+				t.Fatalf("StripAddress = %q, want %q", got, test.want)
+			}
+		})
 	}
 }
 
@@ -52,6 +86,31 @@ func TestRedactMediaAndProxySchemes(t *testing.T) {
 		if got, want := Redact("could not use "+address), "could not use "+scheme+"://example.test/@path"; got != want {
 			t.Errorf("%s: got %q, want %q", scheme, got, want)
 		}
+	}
+}
+
+func TestRedactPreservesParensAndStripsToken(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "balanced path parens",
+			input: "failed (https://cdn.example.com/live(1)/seg.ts?token=TOP_SECRET_123)",
+			want:  "failed (https://cdn.example.com/live(1)/seg.ts)",
+		},
+		{
+			name:  "unbalanced path parens before query",
+			input: "failed (https://cdn.example.com/a)b/seg.ts?token=TOP_SECRET_123)",
+			want:  "failed (https://cdn.example.com/a)b/seg.ts)",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := Redact(test.input); got != test.want {
+				t.Fatalf("redacted text = %q, want %q", got, test.want)
+			}
+		})
 	}
 }
 
@@ -76,6 +135,22 @@ func TestReadFailureKeepsTimeoutCategory(t *testing.T) {
 	err := readFailure("read playlist", fixtureNetworkTimeout{})
 	if !errors.Is(err, ErrTimeout) || strings.Contains(err.Error(), "fixture-signature") {
 		t.Fatalf("timeout = %v", err)
+	}
+}
+
+func TestReadFailureClassifiesClientDeadlineAsTimeout(t *testing.T) {
+	err := readFailure("read playlist", fmt.Errorf("request failed: %w", context.DeadlineExceeded))
+	if !errors.Is(err, ErrTimeout) {
+		t.Fatalf("error = %v, want ErrTimeout", err)
+	}
+}
+
+func TestReadFailurePreservesCallerDeadline(t *testing.T) {
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	err := readFailureWithContext(ctx, "read playlist", context.DeadlineExceeded)
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrTimeout) {
+		t.Fatalf("error = %v, want caller deadline without ErrTimeout", err)
 	}
 }
 

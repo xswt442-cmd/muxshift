@@ -3,12 +3,16 @@ package hls
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/bluenviron/gohlslib/v2/pkg/playlist"
 
 	"github.com/xswt442-cmd/muxshift/core"
 )
@@ -257,6 +261,8 @@ func TestReadHonoursCancellationAndTimeout(t *testing.T) {
 		started := time.Now()
 		if _, err := Read(ctx, blocked.URL+"/live.m3u8", Options{}); err == nil {
 			t.Fatal("cancelled read succeeded")
+		} else if !errorsIs(err, context.Canceled) {
+			t.Fatalf("error = %v, want context.Canceled", err)
 		}
 		if elapsed := time.Since(started); elapsed > 2*time.Second {
 			t.Fatalf("cancelled read took %s", elapsed)
@@ -267,9 +273,45 @@ func TestReadHonoursCancellationAndTimeout(t *testing.T) {
 		started := time.Now()
 		if _, err := Read(context.Background(), blocked.URL+"/live.m3u8", Options{Timeout: 200 * time.Millisecond}); err == nil {
 			t.Fatal("read past the timeout succeeded")
+		} else if !errorsIs(err, ErrTimeout) {
+			t.Fatalf("error = %v, want ErrTimeout", err)
 		}
 		if elapsed := time.Since(started); elapsed > 3*time.Second {
 			t.Fatalf("timed-out read took %s", elapsed)
 		}
 	})
+}
+
+func TestDescribeRejectsDurationOverflow(t *testing.T) {
+	base, err := url.Parse("https://example.test/live.m3u8")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := describe(base, &playlist.Media{TargetDuration: math.MaxInt}); !errorsIs(err, core.ErrTimeRange) {
+		t.Fatalf("target duration error = %v, want ErrTimeRange", err)
+	}
+
+	media := &playlist.Media{
+		TargetDuration: 1,
+		Segments: []*playlist.MediaSegment{
+			{URI: "one.ts", Duration: math.MaxInt64},
+			{URI: "two.ts", Duration: time.Second},
+		},
+	}
+	if _, err := describe(base, media); !errorsIs(err, core.ErrTimeRange) {
+		t.Fatalf("total duration error = %v, want ErrTimeRange", err)
+	}
+
+	media = &playlist.Media{
+		TargetDuration: 1,
+		MediaSequence:  math.MaxInt,
+		Segments: []*playlist.MediaSegment{
+			{URI: "one.ts", Duration: time.Second},
+			{URI: "two.ts", Duration: time.Second},
+		},
+	}
+	if _, err := describe(base, media); !errorsIs(err, core.ErrInvalid) {
+		t.Fatalf("media sequence error = %v, want ErrInvalid", err)
+	}
 }

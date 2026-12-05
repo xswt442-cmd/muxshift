@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"math/big"
+	"net/http"
 	"sync"
 	"time"
 
@@ -13,6 +16,8 @@ import (
 
 	"github.com/xswt442-cmd/muxshift/core"
 )
+
+const maxProbeResponseSize int64 = 32 << 20
 
 // TrackInfo describes one track a stream announced and the first sample it
 // delivered.
@@ -84,10 +89,11 @@ func Probe(ctx context.Context, rawURL string, opts Options) (Stream, error) {
 		byTrack: make(map[*gohlslib.Track]*TrackInfo),
 		ready:   make(chan struct{}),
 	}
+	responseTooLarge := make(chan struct{}, 1)
 
 	client := &gohlslib.Client{
 		URI:                       endpoint.String(),
-		HTTPClient:                opts.client(endpoint),
+		HTTPClient:                limitResponseBodies(opts.client(endpoint), responseTooLarge),
 		StartDistance:             opts.StartDistance,
 		MaxDistance:               opts.MaxDistance,
 		OnDownloadPrimaryPlaylist: func(string) {},
@@ -100,7 +106,7 @@ func Probe(ctx context.Context, rawURL string, opts Options) (Stream, error) {
 		return state.onTracks(client, tracks)
 	}
 	if err := client.Start(); err != nil {
-		return Stream{}, readFailure("start hls client for "+StripAddress(endpoint.String()), err)
+		return Stream{}, readFailureWithContext(ctx, "start hls client for "+StripAddress(endpoint.String()), err)
 	}
 	defer client.Close()
 
@@ -112,24 +118,21 @@ func Probe(ctx context.Context, rawURL string, opts Options) (Stream, error) {
 
 	select {
 	case <-state.ready:
+	case <-responseTooLarge:
+		return Stream{}, fmt.Errorf("%w: %s", ErrResponseTooLarge, StripAddress(endpoint.String()))
 	case err := <-settled:
-		return Stream{}, readFailure("read "+StripAddress(endpoint.String()), err)
+		return Stream{}, readFailureWithContext(ctx, "read "+StripAddress(endpoint.String()), err)
 	case <-ctx.Done():
 		return Stream{}, ctx.Err()
 	case <-timer.C:
 		return Stream{}, fmt.Errorf("%w: %s", ErrTimeout, StripAddress(endpoint.String()))
 	}
 
-	stream := Stream{URI: endpoint.Redacted(), Playlist: info, Tracks: state.snapshot()}
-	for i := range stream.Tracks {
-		if !stream.Tracks[i].HasSample {
-			continue
-		}
-		if stamp, ok := client.AbsoluteTime(state.tracks[i]); ok {
-			stream.Tracks[i].ProgramDateTime = stamp
-			stream.Tracks[i].HasProgramDateTime = true
-		}
+	tracks, err := state.snapshot()
+	if err != nil {
+		return Stream{}, fmt.Errorf("read %s: %w", StripAddress(endpoint.String()), err)
 	}
+	stream := Stream{URI: endpoint.Redacted(), Playlist: info, Tracks: tracks}
 	if len(stream.Tracks) == 0 {
 		return Stream{}, fmt.Errorf("%w: %s", ErrNoTracks, StripAddress(endpoint.String()))
 	}
@@ -138,13 +141,13 @@ func Probe(ctx context.Context, rawURL string, opts Options) (Stream, error) {
 
 // probeState collects tracks and their first samples from the client callbacks.
 type probeState struct {
-	mu      sync.Mutex
-	infos   []*TrackInfo
-	tracks  []*gohlslib.Track
-	byTrack map[*gohlslib.Track]*TrackInfo
-	pending int
-	ready   chan struct{}
-	closed  bool
+	mu           sync.Mutex
+	infos        []*TrackInfo
+	byTrack      map[*gohlslib.Track]*TrackInfo
+	pending      int
+	ready        chan struct{}
+	closed       bool
+	firstFailure error
 }
 
 // onTracks records the announced tracks and subscribes to their first samples.
@@ -168,10 +171,9 @@ func (p *probeState) onTracks(client *gohlslib.Client, tracks []*gohlslib.Track)
 			IsDefault: track.IsDefault,
 		}
 		p.infos = append(p.infos, info)
-		p.tracks = append(p.tracks, track)
 		p.byTrack[track] = info
 		p.pending++
-		register(client, track, func(pts, dts int64) { p.sample(info, pts, dts) })
+		register(client, track, func(pts, dts int64) { p.sample(client, track, info, pts, dts) })
 	}
 	p.settleLocked()
 	return nil
@@ -179,7 +181,7 @@ func (p *probeState) onTracks(client *gohlslib.Client, tracks []*gohlslib.Track)
 
 // sample records the first sample of a track and releases the wait once every
 // announced track has one.
-func (p *probeState) sample(info *TrackInfo, pts, dts int64) {
+func (p *probeState) sample(client *gohlslib.Client, track *gohlslib.Track, info *TrackInfo, pts, dts int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -187,43 +189,170 @@ func (p *probeState) sample(info *TrackInfo, pts, dts int64) {
 		return
 	}
 	info.firstSeen = true
+	stamp, hasStamp := client.AbsoluteTime(track)
+	firstPTS, err := ticksToDuration(pts, info.ClockRate)
+	if err != nil {
+		if p.firstFailure == nil {
+			p.firstFailure = fmt.Errorf("track %d (%s) first PTS %d at %d Hz: %w", info.Index, info.Codec, pts, info.ClockRate, err)
+		}
+		p.settleLocked()
+		return
+	}
+	firstDTS, err := ticksToDuration(dts, info.ClockRate)
+	if err != nil {
+		if p.firstFailure == nil {
+			p.firstFailure = fmt.Errorf("track %d (%s) first DTS %d at %d Hz: %w", info.Index, info.Codec, dts, info.ClockRate, err)
+		}
+		p.settleLocked()
+		return
+	}
 	info.HasSample = true
-	info.FirstPTS = ticksToDuration(pts, info.ClockRate)
-	info.FirstDTS = ticksToDuration(dts, info.ClockRate)
+	info.FirstPTS = firstPTS
+	info.FirstDTS = firstDTS
+	if hasStamp {
+		info.ProgramDateTime = stamp
+		info.HasProgramDateTime = true
+	}
 	p.pending--
 	p.settleLocked()
 }
 
 // settleLocked closes the ready channel when nothing is left to wait for.
 func (p *probeState) settleLocked() {
-	if p.closed || p.pending > 0 {
+	if p.closed || (p.firstFailure == nil && p.pending > 0) {
 		return
 	}
 	p.closed = true
 	close(p.ready)
 }
 
-// snapshot copies the collected tracks in stream order.
-func (p *probeState) snapshot() []TrackInfo {
+// snapshot copies the collected tracks in stream order while callbacks are
+// excluded from mutating them.
+func (p *probeState) snapshot() ([]TrackInfo, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	if p.firstFailure != nil {
+		return nil, p.firstFailure
+	}
 	out := make([]TrackInfo, 0, len(p.infos))
 	for _, info := range p.infos {
 		copied := *info
 		copied.firstSeen = false
 		out = append(out, copied)
 	}
-	return out
+	return out, nil
 }
 
-// ticksToDuration converts a track timestamp to media time. A track without a
-// clock rate keeps its ticks as nanoseconds rather than inventing a rate.
-func ticksToDuration(ticks int64, clockRate int) time.Duration {
+// ticksToDuration converts a track timestamp to media time with integer
+// arithmetic. Fractional nanoseconds are truncated. A track without a clock
+// rate keeps its ticks as nanoseconds rather than inventing a rate.
+func ticksToDuration(ticks int64, clockRate int) (time.Duration, error) {
 	if clockRate <= 0 {
-		return time.Duration(ticks)
+		return time.Duration(ticks), nil
 	}
-	return time.Duration(float64(ticks) / float64(clockRate) * float64(time.Second))
+	value := new(big.Int).Mul(big.NewInt(ticks), big.NewInt(int64(time.Second)))
+	value.Quo(value, big.NewInt(int64(clockRate)))
+	if !value.IsInt64() {
+		return 0, core.ErrTimeRange
+	}
+	return time.Duration(value.Int64()), nil
+}
+
+// limitBodyRoundTripper bounds every response body read by the HLS client.
+type limitBodyRoundTripper struct {
+	base             http.RoundTripper
+	limit            int64
+	responseTooLarge chan<- struct{}
+}
+
+func (t *limitBodyRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.Body != nil {
+		resp.Body = &limitedReadCloser{
+			body:             resp.Body,
+			remaining:        t.limit,
+			responseTooLarge: t.responseTooLarge,
+		}
+	}
+	return resp, nil
+}
+
+// limitResponseBodies preserves the supplied client and transport while
+// wrapping response bodies with the probe's size limit.
+func limitResponseBodies(client *http.Client, responseTooLarge chan<- struct{}) *http.Client {
+	copied := *client
+	transport := copied.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	copied.Transport = &limitBodyRoundTripper{
+		base:             transport,
+		limit:            maxProbeResponseSize,
+		responseTooLarge: responseTooLarge,
+	}
+	return &copied
+}
+
+type limitedReadCloser struct {
+	body             io.ReadCloser
+	remaining        int64
+	responseTooLarge chan<- struct{}
+	overflowed       bool
+	notified         bool
+	closeOnce        sync.Once
+	closeErr         error
+}
+
+func (r *limitedReadCloser) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if r.overflowed {
+		return 0, ErrResponseTooLarge
+	}
+	if r.remaining == 0 {
+		var extra [1]byte
+		n, err := r.body.Read(extra[:])
+		if n > 0 {
+			return 0, r.reportOverflow()
+		}
+		return 0, err
+	}
+	if int64(len(p)) > r.remaining {
+		p = p[:r.remaining+1]
+	}
+	n, err := r.body.Read(p)
+	if int64(n) > r.remaining {
+		n = int(r.remaining)
+		r.remaining = 0
+		return n, r.reportOverflow()
+	}
+	r.remaining -= int64(n)
+	return n, err
+}
+
+func (r *limitedReadCloser) Close() error {
+	r.closeOnce.Do(func() {
+		r.closeErr = r.body.Close()
+	})
+	return r.closeErr
+}
+
+func (r *limitedReadCloser) reportOverflow() error {
+	r.overflowed = true
+	if r.notified || r.responseTooLarge == nil {
+		return ErrResponseTooLarge
+	}
+	r.notified = true
+	select {
+	case r.responseTooLarge <- struct{}{}:
+	default:
+	}
+	return ErrResponseTooLarge
 }
 
 // describeCodec maps a stream codec to the Core media kind, a stable name, and

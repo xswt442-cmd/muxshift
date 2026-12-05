@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"strings"
 
 	"github.com/xswt442-cmd/muxshift/core"
@@ -22,15 +23,38 @@ func StripAddress(address string) string {
 	if address == "" {
 		return address
 	}
+	if parsed, err := url.Parse(address); err == nil &&
+		parsed.Host != "" &&
+		parsed.User == nil &&
+		parsed.RawQuery == "" &&
+		!parsed.ForceQuery &&
+		parsed.Fragment == "" &&
+		!strings.Contains(address, "#") {
+		return address
+	}
+
+	authorityStart := -1
+	if scheme := strings.Index(address, "://"); scheme >= 0 {
+		authorityStart = scheme + 3
+	} else if strings.HasPrefix(address, "//") {
+		authorityStart = 2
+	}
+	if authorityStart >= 0 {
+		rest := address[authorityStart:]
+		authorityEnd := len(rest)
+		if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+			authorityEnd = slash
+		}
+		if at := strings.LastIndexByte(rest[:authorityEnd], '@'); at >= 0 {
+			rest = rest[at+1:]
+		}
+		if cut := strings.IndexAny(rest, "?#"); cut >= 0 {
+			rest = rest[:cut]
+		}
+		return address[:authorityStart] + rest
+	}
 	if cut := strings.IndexAny(address, "?#"); cut >= 0 {
 		address = address[:cut]
-	}
-	if scheme := strings.Index(address, "://"); scheme >= 0 {
-		rest := address[scheme+3:]
-		authority, _, _ := strings.Cut(rest, "/")
-		if at := strings.LastIndex(authority, "@"); at >= 0 {
-			address = address[:scheme+3] + rest[at+1:]
-		}
 	}
 	return address
 }
@@ -48,13 +72,22 @@ func Redact(text string) string {
 		}
 		end := start
 		authority := start + strings.Index(rest[start:], "://") + 3
-		delimiters := " \t\r\n\"'<>()"
+		delimiters := " \t\r\n\"'<>"
 		bracketed := start > 0 && rest[start-1] == '['
-		for end < len(rest) && !strings.ContainsRune(delimiters, rune(rest[end])) {
-			if rest[end] == ']' && bracketed {
+	scan:
+		for end < len(rest) {
+			if strings.ContainsRune(delimiters, rune(rest[end])) {
 				break
 			}
-			if rest[end] == '[' && (end == authority || end > authority && rest[end-1] == '@') {
+			switch rest[end] {
+			case ']':
+				if bracketed {
+					break scan
+				}
+			case '[':
+				if end != authority && (end < authority || rest[end-1] != '@') {
+					break
+				}
 				address, _, found := strings.Cut(rest[end+1:], "]")
 				ip, err := netip.ParseAddr(address)
 				if found && err == nil && ip.Is6() {
@@ -63,6 +96,19 @@ func Redact(text string) string {
 				}
 			}
 			end++
+		}
+		opened, closed := 0, 0
+		for i := start; i < end; i++ {
+			switch rest[i] {
+			case '(':
+				opened++
+			case ')':
+				closed++
+			}
+		}
+		for closed > opened && end > start && rest[end-1] == ')' {
+			end--
+			closed--
 		}
 		out.WriteString(rest[:start])
 		out.WriteString(StripAddress(rest[start:end]))
@@ -90,18 +136,25 @@ func indexAddress(text string) int {
 // readFailure retains known causes without exposing an original transport
 // error that can carry a signed URL in its unwrap chain.
 func readFailure(message string, err error) error {
+	return readFailureWithContext(context.Background(), message, err)
+}
+
+func readFailureWithContext(ctx context.Context, message string, err error) error {
 	if err == nil {
 		return errors.New(message + ": media ended before the probe was ready")
 	}
 	text := Redact(message + ": " + err.Error())
-	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, core.ErrInvalid, core.ErrCredentialsInURI} {
+	var timeout interface{ Timeout() bool }
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
+		if ctx != nil && ctx.Err() != nil {
+			return fmt.Errorf("%s: %w", text, ctx.Err())
+		}
+		return fmt.Errorf("%s: %w", text, ErrTimeout)
+	}
+	for _, cause := range []error{context.Canceled, core.ErrInvalid, core.ErrCredentialsInURI, core.ErrTimeRange, ErrResponseTooLarge} {
 		if errors.Is(err, cause) {
 			return fmt.Errorf("%s: %w", text, cause)
 		}
-	}
-	var timeout interface{ Timeout() bool }
-	if errors.As(err, &timeout) && timeout.Timeout() {
-		return fmt.Errorf("%s: %w", text, ErrTimeout)
 	}
 	return errors.New(text)
 }

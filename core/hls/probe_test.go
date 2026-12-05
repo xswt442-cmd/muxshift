@@ -3,9 +3,12 @@ package hls
 import (
 	"context"
 	"fmt"
+	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,6 +68,90 @@ func TestProbeRecordedVOD(t *testing.T) {
 		base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		if track.ProgramDateTime.Before(base) || track.ProgramDateTime.After(base.Add(4*time.Second)) {
 			t.Fatalf("track %s program date time = %s, want within the recorded window", track.Codec, track.ProgramDateTime)
+		}
+	}
+}
+
+// TestProbeBodySizeLimitAndNoRace checks that the real HLS client stops at the
+// response limit instead of buffering an unbounded segment.
+func TestProbeBodySizeLimitAndNoRace(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/limit/index.m3u8":
+			fmt.Fprint(w, `#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:2
+#EXTINF:2.000,
+huge.ts
+#EXT-X-ENDLIST
+`)
+		case "/limit/huge.ts":
+			w.Header().Set("Content-Type", "video/mp2t")
+			w.Header().Set("Content-Length", fmt.Sprint(maxProbeResponseSize+1))
+			chunk := make([]byte, 64<<10)
+			for remaining := maxProbeResponseSize + 1; remaining > 0; {
+				size := min(int64(len(chunk)), remaining)
+				n, err := w.Write(chunk[:size])
+				remaining -= int64(n)
+				if err != nil {
+					return
+				}
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	_, err := Probe(context.Background(), server.URL+"/limit/index.m3u8", Options{Timeout: 20 * time.Second})
+	if !errorsIs(err, ErrResponseTooLarge) {
+		t.Fatalf("error = %v, want ErrResponseTooLarge", err)
+	}
+}
+
+func TestLimitedReadCloserRejectsOverflow(t *testing.T) {
+	notified := make(chan struct{}, 2)
+	body := &limitedReadCloser{
+		body:             io.NopCloser(strings.NewReader("12345")),
+		remaining:        4,
+		responseTooLarge: notified,
+	}
+	if _, err := io.ReadAll(body); !errorsIs(err, ErrResponseTooLarge) {
+		t.Fatalf("error = %v, want ErrResponseTooLarge", err)
+	}
+	if len(notified) != 1 {
+		t.Fatalf("overflow notifications = %d, want 1", len(notified))
+	}
+	if _, err := body.Read(make([]byte, 1)); !errorsIs(err, ErrResponseTooLarge) {
+		t.Fatalf("error after overflow = %v, want ErrResponseTooLarge", err)
+	}
+}
+
+func TestTicksToDurationUsesIntegerPrecisionAndRejectsOverflow(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		ticks     int64
+		clockRate int
+		want      time.Duration
+	}{
+		{name: "fractional nanosecond", ticks: 1, clockRate: 3, want: 333333333 * time.Nanosecond},
+		{name: "exact second", ticks: 90000, clockRate: 90000, want: time.Second},
+		{name: "no clock rate", ticks: 1, clockRate: 0, want: time.Nanosecond},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := ticksToDuration(test.ticks, test.clockRate)
+			if err != nil {
+				t.Fatalf("ticksToDuration: %v", err)
+			}
+			if got != test.want {
+				t.Fatalf("duration = %s, want %s", got, test.want)
+			}
+		})
+	}
+
+	for _, ticks := range []int64{math.MaxInt64, math.MinInt64} {
+		if _, err := ticksToDuration(ticks, 1); !errorsIs(err, core.ErrTimeRange) {
+			t.Fatalf("ticks %d: error = %v, want ErrTimeRange", ticks, err)
 		}
 	}
 }

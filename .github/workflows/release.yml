@@ -20,6 +20,7 @@ jobs:
     name: build and draft the release
     permissions:
       contents: write
+      actions: read
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -43,15 +44,26 @@ jobs:
           ref: refs/tags/v${{ inputs.version }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Check VERSION agrees with the tag
+      - name: Check the tag commit and its push CI
         shell: bash
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           file_version="$(tr -d ' \r\n' < VERSION)"
           if [ "$file_version" != "$VERSION" ]; then
             echo "::error::VERSION says $file_version but the tag is v$VERSION"
+            exit 1
+          fi
+          commit="$(git rev-parse HEAD)"
+          if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+            echo "::error::tag v$VERSION must point to a commit on main"
+            exit 1
+          fi
+          states="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$commit&branch=main&event=push" --jq '.workflow_runs[] | .status + "/" + (.conclusion // "-")')"
+          if [ -z "$states" ] || grep -qvx 'completed/success' <<< "$states"; then
+            echo "::error::tag v$VERSION needs successful push CI on main at $commit"
             exit 1
           fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -61,8 +73,17 @@ jobs:
       - name: Install Inno Setup
         shell: pwsh
         run: |
-          choco install innosetup --version=6.7.1 --no-progress -y
-          if ($LASTEXITCODE -ne 0) { throw "installing Inno Setup failed" }
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.1.exe'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_1/innosetup-6.7.1.exe' -OutFile $installer
+          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne '4D11E8050B6185E0D49BD9E8CC661A7A59F44959A621D31D11033124C4E8A7B0') {
+            throw 'The Inno Setup installer does not match its pinned SHA-256'
+          }
+          $signature = Get-AuthenticodeSignature -LiteralPath $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -ne 'Pyrsys B.V.') {
+            throw 'The Inno Setup installer lacks a valid Pyrsys B.V. signature'
+          }
+          $setup = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES' -WindowStyle Hidden -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installing Inno Setup failed with exit code $($setup.ExitCode)" }
       - name: Build the release archive
         shell: pwsh
         run: ./scripts/release.ps1
@@ -88,18 +109,26 @@ jobs:
           if (-not (Test-Path $setup)) { throw "$setup was not built" }
           ./scripts/release-notes.ps1 -Tag "v$env:VERSION" -Asset "$dir.zip" -Setup $setup -Out release-notes.md
       - name: Draft the release
-        shell: pwsh
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
-          $dir = "dist/muxshift-$env:VERSION-windows-amd64"
-          if (-not (Test-Path $dir)) { throw "$dir was not built" }
-          $setup = "dist/muxshift-$env:VERSION-windows-amd64-setup.exe"
-          gh release create "v$env:VERSION" `
-            --draft `
-            --title "MuxShift v$env:VERSION" `
-            --notes-file release-notes.md `
+          set -euo pipefail
+          tag_ref="refs/tags/v$VERSION"
+          remote_refs="$(git ls-remote origin "$tag_ref" "$tag_ref^{}")"
+          tag_commit="$(awk -v ref="$tag_ref" '$2 == ref { direct = $1 } $2 == ref "^{}" { peeled = $1 } END { print peeled != "" ? peeled : direct }' <<< "$remote_refs")"
+          if [ "$tag_commit" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::tag v$VERSION no longer points to the built commit"
+            exit 1
+          fi
+          dir="dist/muxshift-$VERSION-windows-amd64"
+          setup="dist/muxshift-$VERSION-windows-amd64-setup.exe"
+          gh release create "v$VERSION" \
+            --draft \
+            --verify-tag \
+            --title "MuxShift v$VERSION" \
+            --notes-file release-notes.md \
             "$dir.zip" "$dir/VERSION.txt" "$setup"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

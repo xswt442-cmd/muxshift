@@ -60,8 +60,8 @@ jobs:
           # on the same commit, so asking for "every run" would wait on itself.
           green=""
           for attempt in $(seq 1 60); do
-            states="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$head_commit&branch=main&event=push" --jq '[.[].workflow_runs[] | select(.path == ".github/workflows/ci.yml") | .status + "/" + (.conclusion // "-")] | join(",")')"
-            statuses="$(printf '%s' "$states" | tr ',' '\n')"
+            states="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$head_commit&branch=main&event=push" --jq '.workflow_runs[] | .status + "/" + (.conclusion // "-")')"
+            statuses="$states"
             if [ -n "$statuses" ] && printf '%s\n' "$statuses" | grep -Evq '^(completed/success|in_progress|queued|requested|waiting|pending)$'; then
               echo "::error::the push CI for $head_commit did not pass: $states"
               exit 1

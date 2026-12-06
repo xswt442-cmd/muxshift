@@ -28,14 +28,17 @@ published.
    `completed/success`. A mismatch fails closed; it does not bump the version or
    force a tag.
 3. **Publish as another separate step.** After the tag exists, run `release.yml`
-   manually with the same version. It checks that the tag exists and matches
-   `VERSION`, then checks out the tag. `scripts\release.ps1` builds the portable
+   manually with the same version. It checks out the tag, checks `VERSION`, and
+   requires the tagged commit to be on `main` with successful push CI. Before
+   drafting, it verifies that the remote tag still points to the built commit.
+   `scripts\release.ps1` builds the portable
    directory and ZIP and generates `docs\THIRD-PARTY.md` from the Go modules the
    desktop binary actually links. `scripts\verify-release.ps1` builds the same
    commit from two different clones and requires identical binary bytes, the
    correct commit identity, no build-machine path, PE icon and version
    resources, and the required extension and document files. The workflow then
-   runs `scripts\build-installer.ps1`. The installer overwrites application
+   verifies the pinned Inno Setup download's SHA-256 and publisher signature
+   before running `scripts\build-installer.ps1`. The installer overwrites application
    files with `ignoreversion` and removes the previous `extension\`, `docs\` and
    old top-level shortcuts before installing. `installer\muxshift.iss` refuses
    with `#error` a release directory without `extension\manifest.json`.

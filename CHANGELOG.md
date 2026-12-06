@@ -4,7 +4,7 @@
 
 This changelog records completed changes that matter to someone using MuxShift. GitHub Release notes come from the matching tagged section, not a separately maintained summary.
 
-## [Unreleased]
+## [0.0.6] - 2026-12-06
 
 ### 简体中文
 
@@ -14,17 +14,20 @@ This changelog records completed changes that matter to someone using MuxShift. 
 - 回放切换提交后继续应用当前静音与音量路由，替换播放器不会恢复成未静音状态。
 - 损坏的设置文件不再阻止启动。程序使用默认值并保留原文件，之后「应用」成功即可保存新设置。
 - Web 端在静音非第一路来源后保持当前听音选择，拖动音量时刷新不会覆盖滑杆值。HLS 网络或媒体错误最多自动重试 3 次，耗尽后显示原因。
+- 刷新同一个 Web 标签页后仍可访问当前会话。长媒体请求不再因传输超过 30 秒被截断。
+- 扩展在两分钟内重试未确认的导入时，桌面端复用首次处理结果，避免重复添加来源。
 - 回看、同步、播放器和后台错误使用脱敏地址，签名地址中的查询参数与凭据不会出现在界面或日志。
 
 **安全**
 
 - 浏览器交接监听器对带 `Origin` 的请求只放行随包扩展的固定来源，导入仍要求配对令牌。配对码连续输错 5 次即失效，关闭窗口会终止配对。
-- 扩展发现桌面端重启后清除旧令牌并提示重新配对。页面主世界返回的直播地址还要经后台服务复检，只有无凭据、主机不是 `localhost` 或数字 IP 的 HTTP(S) `.m3u8` 会自动发送。
+- 扩展发现桌面端重启后清除旧令牌并提示重新配对。直播解析结果由扩展检查地址格式，用户确认后才发送给桌面端。
 - Web `/media/` 只提供 `.m3u8`、`.ts`、`.m4s` 和 `.mp4`，声明固定 `Content-Type`、`nosniff` 与 `no-store`。令牌不再写入跨端口 Cookie，桥接导入接口使用独立的 `X-MuxShift-Bridge` 头。
 
 **兼容性**
 
 - Windows 的 `ProxyOverride` 排除规则已应用，代理环境变量同时接受大写和小写名称。
+- 桌面音频比较只读取本地文件。带 PDT 的 HLS 播放列表仍可用于估算时间偏移。
 - Windows 发行版不再包含 `-scenario` 等场景调试标志；需要的场景构建使用 `-tags scenarios`。
 - 安装器升级时会覆盖发行目录中的程序文件，并先清理旧的 `extension\` 与 `docs\`，避免残留文件沿用到新版本。
 - 根模块与桌面模块现在都要求 Go 1.27.4 或更新版本。
@@ -37,17 +40,20 @@ This changelog records completed changes that matter to someone using MuxShift. 
 - A committed replay switch keeps the current mute and volume routing, so a replacement player does not return to sound.
 - A damaged settings file no longer prevents startup. The app uses defaults and preserves the original file; a later successful Apply saves the new settings.
 - The Web client keeps the current audio choice after a non-first source is muted, and session refreshes no longer overwrite a volume slider being dragged. Fatal HLS network or media errors retry at most three times before the reason is shown.
+- Reloading the same Web tab keeps access to the current session. Media requests can continue beyond 30 seconds.
+- When the extension retries an unconfirmed import within two minutes, the desktop reuses the first result to avoid adding a duplicate source.
 - Replay, alignment, player, and background errors use redacted addresses, so query credentials and signatures do not reach the interface or logs.
 
 **Security**
 
 - Browser requests with an `Origin` are accepted by the handoff listener only from the bundled extension's fixed origin, and an import still requires the paired token. Five consecutive pairing-code failures expire the code, and closing the window ends the pairing.
-- After a desktop restart, the extension removes its stale token and asks for a new pairing. Live addresses returned from the page's main world are also rechecked by the service worker; automatic sending accepts only credential-free HTTP(S) `.m3u8` addresses whose host is neither `localhost` nor a numeric IP literal.
+- After a desktop restart, the extension removes its stale token and asks for a new pairing. The extension checks the format of resolved live addresses and waits for the user to confirm before sending them to the desktop.
 - Web `/media/` serves only `.m3u8`, `.ts`, `.m4s`, and `.mp4`, with fixed `Content-Type`, `nosniff`, and `no-store` headers. The token is no longer stored in a cross-port cookie, and bridge imports use a separate `X-MuxShift-Bridge` header.
 
 **Compatibility**
 
 - The Windows `ProxyOverride` exclusion rules now apply, and proxy environment variables accept uppercase and lowercase names.
+- Desktop audio comparison reads local files only. HLS playlists with PDT can still suggest a timing offset.
 - Windows release builds no longer include `-scenario` and related scripted-check flags; scenario builds require `-tags scenarios`.
 - Installer upgrades overwrite program files in the release layout and first clear the old `extension\` and `docs\` trees so stale files do not carry forward.
 - The root and desktop modules now both require Go 1.27.4 or newer.

@@ -24,9 +24,8 @@ published.
 2. **Tag as a separate step.** Run `tag.yml` manually with the exact version.
    The workflow only checks and creates an annotated tag. It requires `VERSION`
    to match the input, the tag to be absent, the commit to equal the current
-   `main` head, and every `ci.yml` push run for that commit to be
-   `completed/success`. A mismatch fails closed; it does not bump the version or
-   force a tag.
+   `main` head, and the latest `ci.yml` push run for that commit to be
+   `completed/success`. A mismatch stops tag creation.
 3. **Publish as another separate step.** After the tag exists, run `release.yml`
    manually with the same version. It checks out the tag, checks `VERSION`, and
    requires the tagged commit to be on `main` with successful push CI. Before

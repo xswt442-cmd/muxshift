@@ -27,12 +27,13 @@ never copies cookies, request headers, or keys.
   and address within two minutes reuses that ID so the desktop can deduplicate
   an import whose first response was lost. The extension never retries on its
   own. Confirmed success or rejection clears the stored ID.
-- Resolve and send use the scanned active page. If the tab switches, navigates,
+- Address lookup and sending use the scanned active page. If the tab switches, navigates,
   or reloads, the popup clears the old candidates and asks you to reopen it
   for a fresh scan.
 
-There is no native messaging host. The window prints a six-digit pairing code
-on the Diagnostics page; typing it in the popup once exchanges it for a token
+The bundled extension pairs directly with the desktop over loopback. The window
+prints a six-digit pairing code on the Diagnostics page. Enter it in the popup
+to receive a token
 kept in `chrome.storage.local`. A redeemed code expires immediately. Select
 **New code** in Diagnostics to issue another one. Five consecutive wrong codes
 expire the current pairing code until a new one is issued. The desktop stores
@@ -85,8 +86,8 @@ same identity.
    `127.0.0.1:8731 · pairing code 123456 (expires in 2m)`.
 2. Load the extension unpacked (below), open its popup and type that code.
 3. Select an address in the popup's main view and press **Send selected
-   address**. On supported live pages, **Resolve and send** can send a
-   reachable candidate in one step.
+   address**. On a supported live page, use **Find** to add the resolved address
+   to the list, then review and send it.
 
 If the window is closed, the extension reports that the window is not
 answering. A restarted window fails the stored-token health check, so the

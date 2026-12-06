@@ -171,3 +171,34 @@ jobs:
           docs/development/ARCHITECTURE.zh-CN.md
           docs/development/ARCHITECTURE.en.md
           desktop/README.md extension/README.md
+
+  client-tests:
+    name: Client and tool tests (${{ matrix.os }})
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install numerical test dependencies
+        run: python -m pip install numpy==2.4.4 onnxruntime==1.24.4
+      - name: Test the web client
+        run: node --test web/app_test.mjs
+      - name: Test the browser extension
+        run: node --test extension/tests/security.test.mjs
+      - name: Test alignment tools
+        run: python -m unittest discover -s tools/align -p "test_*.py" -v
+      - name: Test separation tools
+        run: python -m unittest discover -s tools/separate -p "test_*.py" -v

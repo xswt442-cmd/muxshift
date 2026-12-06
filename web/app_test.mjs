@@ -1,0 +1,369 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import vm from "node:vm";
+
+const appSource = await readFile(new URL("./app.js", import.meta.url), "utf8");
+
+function createClassList() {
+  const names = new Set();
+  return {
+    add(...values) {
+      for (const value of values) names.add(value);
+    },
+    remove(...values) {
+      for (const value of values) names.delete(value);
+    },
+    toggle(value, force) {
+      if (force === true) {
+        names.add(value);
+        return true;
+      }
+      if (force === false) {
+        names.delete(value);
+        return false;
+      }
+      if (names.has(value)) {
+        names.delete(value);
+        return false;
+      }
+      names.add(value);
+      return true;
+    },
+  };
+}
+
+class BrowserElement {
+  constructor(tagName = "div", id = "") {
+    this.tagName = tagName.toUpperCase();
+    this.id = id;
+    this.children = [];
+    this.dataset = {};
+    this.style = {};
+    this.classList = createClassList();
+    this.hidden = false;
+    this.disabled = false;
+    this.value = "";
+    this.className = "";
+    this.listeners = new Map();
+    this.parent = null;
+    this.readyState = 0;
+    this.currentTime = 0;
+    this.duration = NaN;
+    this.videoWidth = 0;
+    this.paused = true;
+    this.ended = false;
+    this.error = null;
+    this.buffered = { length: 0 };
+  }
+
+  get lastChild() {
+    return this.children.at(-1) || null;
+  }
+
+  append(...nodes) {
+    for (const node of nodes) {
+      node.parent = this;
+      this.children.push(node);
+    }
+  }
+
+  prepend(...nodes) {
+    for (const node of nodes) {
+      node.parent = this;
+      this.children.unshift(node);
+    }
+  }
+
+  remove() {
+    if (!this.parent) return;
+    const index = this.parent.children.indexOf(this);
+    if (index >= 0) this.parent.children.splice(index, 1);
+    this.parent = null;
+  }
+
+  addEventListener(type, listener) {
+    const listeners = this.listeners.get(type) || [];
+    listeners.push(listener);
+    this.listeners.set(type, listeners);
+  }
+
+  dispatchEvent(event) {
+    const listeners = this.listeners.get(event.type) || [];
+    for (const listener of listeners) listener(event);
+    return true;
+  }
+
+  click() {
+    return this.dispatchEvent({ type: "click", target: this });
+  }
+
+  setAttribute(name, value) {
+    this[name] = value;
+  }
+
+  removeAttribute(name) {
+    delete this[name];
+  }
+
+  getBoundingClientRect() {
+    return { left: 0, top: 0, width: 640, height: 360 };
+  }
+
+  getContext() {
+    return null;
+  }
+
+  canPlayType() {
+    return "";
+  }
+
+  play() {
+    this.paused = false;
+    return Promise.resolve();
+  }
+
+  pause() {
+    this.paused = true;
+  }
+
+  load() {}
+}
+
+function createHlsClass() {
+  class FakeHls {
+    static Events = { ERROR: "error" };
+    static ErrorTypes = {
+      NETWORK_ERROR: "networkError",
+      MEDIA_ERROR: "mediaError",
+    };
+    static isSupported() {
+      return true;
+    }
+
+    constructor() {
+      this.errorHandler = null;
+      this.startLoadCalls = 0;
+    }
+
+    loadSource() {}
+
+    attachMedia() {}
+
+    on(event, handler) {
+      assert.equal(event, FakeHls.Events.ERROR);
+      this.errorHandler = handler;
+    }
+
+    startLoad() {
+      this.startLoadCalls += 1;
+    }
+
+    recoverMediaError() {}
+
+    destroy() {}
+  }
+  return FakeHls;
+}
+
+function createAppHarness({ Hls = null, sessionResponse } = {}) {
+  const elements = new Map();
+  const documentListeners = new Map();
+  const windowListeners = new Map();
+  const timers = [];
+
+  const document = {
+    fullscreenElement: null,
+    createElement(tagName) {
+      return new BrowserElement(tagName);
+    },
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, new BrowserElement("div", id));
+      return elements.get(id);
+    },
+    addEventListener(type, listener) {
+      const listeners = documentListeners.get(type) || [];
+      listeners.push(listener);
+      documentListeners.set(type, listeners);
+    },
+    exitFullscreen() {
+      return Promise.resolve();
+    },
+  };
+
+  const location = new URL("http://127.0.0.1:8731/");
+  const window = {
+    Hls,
+    location,
+    history: { replaceState() {} },
+    addEventListener(type, listener) {
+      const listeners = windowListeners.get(type) || [];
+      listeners.push(listener);
+      windowListeners.set(type, listeners);
+    },
+    setTimeout(callback, delay) {
+      const timer = { id: timers.length + 1, callback, delay, cleared: false };
+      timers.push(timer);
+      return timer.id;
+    },
+    clearTimeout(id) {
+      const timer = timers.find((candidate) => candidate.id === id);
+      if (timer) timer.cleared = true;
+    },
+  };
+
+  const fetch = async () => {
+    const body = JSON.parse(JSON.stringify(sessionResponse));
+    return {
+      ok: true,
+      status: 200,
+      json: async () => body,
+      text: async () => JSON.stringify(body),
+    };
+  };
+
+  const context = vm.createContext({
+    console,
+    document,
+    fetch,
+    Headers,
+    navigator: {
+      language: "en",
+      languages: ["en"],
+      userAgent: "node-test",
+    },
+    URL,
+    URLSearchParams,
+    window,
+  });
+  const bootstrap = 'start().catch((error) => log(error.message, "error"));';
+  const sourceWithoutBootstrap = appSource.trimEnd();
+  assert.ok(sourceWithoutBootstrap.endsWith(bootstrap));
+  vm.runInContext(sourceWithoutBootstrap.slice(0, -bootstrap.length), context, { filename: "web/app.js" });
+
+  return {
+    hooks: vm.runInContext("({ state, elements: el, adoptedScene, attachStream, refreshSession })", context),
+    timers,
+  };
+}
+
+function source(id, fields = {}) {
+  return {
+    id,
+    url: `https://cdn.example/${id}.mp4`,
+    name: id,
+    volume: 1,
+    muted: true,
+    shown: id === "source-1",
+    ...fields,
+  };
+}
+
+test("muting a non-first source survives repeated adoptedScene polling", async () => {
+  const sources = [
+    source("source-1", { volume: 1, muted: true }),
+    source("source-2", { volume: 0.35, muted: true, shown: false }),
+  ];
+  const session = { scene: "scene-1", sources };
+  const { hooks } = createAppHarness({ sessionResponse: session });
+
+  hooks.state.session = session;
+  hooks.state.heard = "source-2";
+  hooks.state.volume = 0.35;
+  hooks.state.muted = true;
+
+  for (let elapsed = 0; elapsed < 2000; elapsed += 500) {
+    await hooks.refreshSession(false);
+    assert.equal(hooks.state.heard, "source-2", `poll at ${elapsed}ms`);
+    assert.equal(hooks.state.volume, 0.35, `poll at ${elapsed}ms`);
+  }
+});
+
+test("volume polling leaves an active slider drag untouched", async () => {
+  const sources = [
+    source("source-1", { volume: 1, muted: true }),
+    source("source-2", { volume: 0.75, muted: true, shown: false }),
+  ];
+  const session = { scene: "scene-1", sources };
+  const { hooks } = createAppHarness({ sessionResponse: session });
+
+  hooks.state.session = session;
+  hooks.state.heard = "source-2";
+  await hooks.refreshSession(false);
+  hooks.elements.volume.value = "0.25";
+  hooks.elements.volume.dispatchEvent({
+    type: "pointerdown",
+    target: hooks.elements.volume,
+  });
+  hooks.elements.volume.dispatchEvent({
+    type: "input",
+    target: hooks.elements.volume,
+  });
+
+  for (let elapsed = 0; elapsed < 2000; elapsed += 500) {
+    await hooks.refreshSession(false);
+    assert.equal(hooks.state.volume, 0.25, `poll at ${elapsed}ms`);
+    assert.equal(hooks.elements.volume.value, "0.25", `slider at ${elapsed}ms`);
+  }
+});
+
+test("mute, volume, and peek controls tolerate an empty session", () => {
+  const { hooks } = createAppHarness();
+  hooks.state.session = null;
+
+  assert.doesNotThrow(() => {
+    hooks.elements.mute.click();
+    hooks.elements.volume.value = "0.7";
+    hooks.elements.volume.dispatchEvent({
+      type: "input",
+      target: hooks.elements.volume,
+    });
+    hooks.elements.peekToggle.click();
+    hooks.elements.insetClose.click();
+  });
+});
+
+test("fatal hls.js errors stop scheduling retries at the limit", () => {
+  const Hls = createHlsClass();
+  const { hooks, timers } = createAppHarness({ Hls });
+  const player = {
+    source: source("source-1", {
+      url: "https://cdn.example/live.m3u8",
+      shown: true,
+    }),
+    video: new BrowserElement("video"),
+    hls: null,
+    lastError: "",
+    retries: 0,
+    retryTimer: null,
+  };
+
+  hooks.attachStream(player);
+  assert.ok(player.hls);
+
+  for (let index = 0; index < 4; index += 1) {
+    player.hls.errorHandler(null, {
+      fatal: true,
+      type: Hls.ErrorTypes.NETWORK_ERROR,
+      details: `network error ${index + 1}`,
+    });
+  }
+
+  assert.equal(player.retries, 3);
+  assert.deepEqual(
+    timers.map((timer) => timer.delay),
+    [500, 1000, 2000],
+  );
+  assert.match(player.lastError, /retry limit reached/);
+
+  for (const timer of timers) timer.callback();
+  assert.equal(player.hls.startLoadCalls, 3);
+
+  player.hls.errorHandler(null, {
+    fatal: true,
+    type: Hls.ErrorTypes.NETWORK_ERROR,
+    details: "network error after the limit",
+  });
+  assert.equal(timers.length, 3);
+  assert.match(player.lastError, /retry limit reached/);
+});

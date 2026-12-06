@@ -86,11 +86,10 @@ func (b *Buffer) Add(ctx context.Context, client *http.Client, segment hls.Segme
 	if duplicate {
 		return Segment{}, duplicateSegmentError(segment.Sequence)
 	}
-	pending, err := b.beginSegmentAdd(segment.Sequence)
-	if err != nil {
+	if err := b.beginSegmentAdd(segment.Sequence); err != nil {
 		return Segment{}, err
 	}
-	defer b.finishSegmentAdd(pending)
+	defer b.finishSegmentAdd(segment.Sequence)
 	if err := checkSegmentURI(segment.URI); err != nil {
 		b.noteGap(segment, err)
 		return Segment{}, redactedAddError(segment.Sequence, err)
@@ -194,28 +193,31 @@ func (b *Buffer) Add(ctx context.Context, client *http.Client, segment hls.Segme
 
 // beginSegmentAdd records that a download is active so a later sequence cannot
 // publish before it. finishSegmentAdd releases the order slot.
-func (b *Buffer) beginSegmentAdd(sequence int) (*pendingSegmentAdd, error) {
+func (b *Buffer) beginSegmentAdd(sequence int) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
-		return nil, fmt.Errorf("add segment %d: %w", sequence, core.ErrClosed)
+		return fmt.Errorf("add segment %d: %w", sequence, core.ErrClosed)
 	}
 	if b.storedSequenceLocked(sequence) {
-		return nil, duplicateSegmentError(sequence)
+		return duplicateSegmentError(sequence)
 	}
-	pending := &pendingSegmentAdd{sequence: sequence, done: make(chan struct{})}
 	if b.pendingAdds == nil {
-		b.pendingAdds = make(map[*pendingSegmentAdd]struct{})
+		b.pendingAdds = make(map[int]int)
 	}
-	b.pendingAdds[pending] = struct{}{}
-	return pending, nil
+	b.pendingAdds[sequence]++
+	return nil
 }
 
 // finishSegmentAdd wakes any later download that was waiting for this sequence.
-func (b *Buffer) finishSegmentAdd(pending *pendingSegmentAdd) {
+func (b *Buffer) finishSegmentAdd(sequence int) {
 	b.mu.Lock()
-	delete(b.pendingAdds, pending)
-	close(pending.done)
+	b.pendingAdds[sequence]--
+	if b.pendingAdds[sequence] == 0 {
+		delete(b.pendingAdds, sequence)
+	}
+	close(b.addFinished)
+	b.addFinished = make(chan struct{})
 	b.mu.Unlock()
 }
 
@@ -230,8 +232,8 @@ func (b *Buffer) lockForSegmentPublication(ctx context.Context, sequence int) er
 		}
 		var earlier <-chan struct{}
 		for pending := range b.pendingAdds {
-			if pending.sequence < sequence {
-				earlier = pending.done
+			if pending < sequence && (!b.seen || uint64(pending) >= b.expected) {
+				earlier = b.addFinished
 				break
 			}
 		}

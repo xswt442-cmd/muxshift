@@ -89,13 +89,6 @@ type recorded struct {
 	gone bool
 }
 
-// pendingSegmentAdd keeps a completed download from publishing ahead of an
-// earlier segment that is still active.
-type pendingSegmentAdd struct {
-	sequence int
-	done     chan struct{}
-}
-
 // Buffer is one source's rolling window.
 type Buffer struct {
 	opts Options
@@ -107,7 +100,8 @@ type Buffer struct {
 	next        time.Duration
 	expected    uint64
 	seen        bool
-	pendingAdds map[*pendingSegmentAdd]struct{}
+	pendingAdds map[int]int
+	addFinished chan struct{}
 
 	pending         *Gap
 	pendingFailures map[int]string
@@ -182,6 +176,7 @@ func New(opts Options) (*Buffer, error) {
 	return &Buffer{
 		opts:            opts,
 		closeDone:       make(chan struct{}),
+		addFinished:     make(chan struct{}),
 		dirOwned:        owned,
 		recordingsOwned: recordingsOwned,
 		instance:        newInstanceID(),

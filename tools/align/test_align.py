@@ -47,6 +47,7 @@ class MatchScriptTests(unittest.TestCase):
         cls.a = root / "a.wav"
         cls.b = root / "b.wav"
         cls.same = root / "same.wav"
+        cls.short_pair = root / "short-pair.wav"
 
         rng = np.random.default_rng(20261206)
         seconds = 31.5
@@ -65,6 +66,13 @@ class MatchScriptTests(unittest.TestCase):
         write_mono_wav(cls.a, base[shift:shift + window])
         write_mono_wav(cls.b, base[:window])
         write_mono_wav(cls.same, base[shift:shift + window])
+
+        short_seconds = 4
+        short_controls = short_seconds * 10
+        short_envelope = rng.uniform(0.03, 1.0, short_controls)
+        short_envelope = np.repeat(short_envelope, RATE // 10)
+        short_carrier = rng.standard_normal(short_seconds * RATE)
+        write_mono_wav(cls.short_pair, short_envelope * short_carrier * 0.12)
 
     @classmethod
     def tearDownClass(cls):
@@ -85,7 +93,7 @@ class MatchScriptTests(unittest.TestCase):
                 self.assertEqual(report["max_lag_s"], 90.0)
                 self.assertEqual(report["hop_s"], 0.01)
 
-    def test_rejects_invalid_decimate_without_traceback(self):
+    def test_short_input_reports_json_refusal_without_traceback(self):
         result = run_script(
             MATCH,
             "--a",
@@ -95,9 +103,29 @@ class MatchScriptTests(unittest.TestCase):
             "--decimate",
             1_000_000,
         )
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 1)
         self.assertNotIn("Traceback", result.stderr)
         self.assertIn("both inputs must contain at least 20 ms of audio", result.stderr)
+        report = parse_last_json(result.stdout)
+        self.assertFalse(report["accepted"])
+        self.assertIn("at least 20 ms", report["reason"])
+
+    def test_peak_exclusion_uses_media_time_across_decimation(self):
+        for decimate in (1, 10):
+            with self.subTest(decimate=decimate):
+                result = run_script(
+                    MATCH,
+                    "--a",
+                    self.short_pair,
+                    "--b",
+                    self.short_pair,
+                    "--decimate",
+                    decimate,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                report = parse_last_json(result.stdout)
+                self.assertTrue(report["accepted"])
+                self.assertEqual(report["offset_s"], 0.0)
 
     def test_rejects_negative_max_lag(self):
         result = run_script(

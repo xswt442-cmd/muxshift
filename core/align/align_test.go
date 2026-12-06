@@ -229,6 +229,16 @@ func TestFromFloat32AndCompareRejectNaN(t *testing.T) {
 			t.Fatalf("frame %d is not finite: %v", index, value)
 		}
 	}
+	nonzero := false
+	for _, value := range got.Values {
+		if value > 0 {
+			nonzero = true
+			break
+		}
+	}
+	if !nonzero {
+		t.Fatal("finite samples were discarded from the envelope")
+	}
 
 	values := make([]float64, 16)
 	for index := range values {

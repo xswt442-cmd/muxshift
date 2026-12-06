@@ -17,6 +17,7 @@ import numpy as np
 
 RATE = 16000
 HOP = 160  # 10 ms
+PEAK_EXCLUSION_SECONDS = 0.5
 
 
 def read_mono(path, rate=RATE):
@@ -52,10 +53,12 @@ def normalise(values):
     return values / scale if scale > 0 else values
 
 
-def correlate(a, b, max_lag):
+def correlate(a, b, max_lag, exclusion_frames):
     """Return (lag, peak, runner_up, has_runner); positive lag means b is later."""
     if max_lag < 0:
         raise ValueError("max_lag must be non-negative")
+    if exclusion_frames < 0:
+        raise ValueError("exclusion_frames must be non-negative")
     a = normalise(a)
     b = normalise(b)
     size = 1 << int(np.ceil(np.log2(2 * max(len(a), len(b)) - 1)))
@@ -75,11 +78,31 @@ def correlate(a, b, max_lag):
     runner = 0.0
     has_runner = False
     for index in order[1:]:
-        if abs(lags[index] - lags[peak]) > 50:  # skip the shoulder of the same peak
+        if abs(lags[index] - lags[peak]) > exclusion_frames:
             runner = float(scores[index])
             has_runner = True
             break
     return int(lags[peak]), float(scores[peak]), runner, has_runner
+
+
+def write_report(args, started, offset, peak, runner, confidence, accepted, reason):
+    print(
+        json.dumps(
+            {
+                "a": args.a,
+                "b": args.b,
+                "offset_s": offset,
+                "peak": peak,
+                "runner_up": runner,
+                "confidence": confidence,
+                "accepted": accepted,
+                "reason": reason,
+                "max_lag_s": args.max_lag,
+                "hop_s": args.hop / RATE * args.decimate,
+                "elapsed_s": round(time.perf_counter() - started, 3),
+            }
+        )
+    )
 
 
 def main():
@@ -109,15 +132,20 @@ def main():
         keep = (len(b) // args.decimate) * args.decimate
         b = b[:keep].reshape(-1, args.decimate).mean(axis=1)
     if len(a) < 2 or len(b) < 2:
-        raise SystemExit("both inputs must contain at least 20 ms of audio")
+        reason = "both inputs must contain at least 20 ms of audio"
+        write_report(args, started, None, None, None, 0.0, False, reason)
+        print(reason, file=sys.stderr)
+        return 1
     max_lag_limit = max(len(a), len(b)) - 1
     limit_seconds = max_lag_limit * args.hop * args.decimate / RATE
     if args.max_lag >= limit_seconds:
         max_lag = max_lag_limit
     else:
         max_lag = int(args.max_lag * RATE / (args.hop * args.decimate))
-    lag, peak, runner, has_runner = correlate(a, b, max_lag)
-    seconds = -lag * args.hop / RATE * args.decimate
+    frame_seconds = args.hop / RATE * args.decimate
+    exclusion_frames = int(PEAK_EXCLUSION_SECONDS / frame_seconds)
+    lag, peak, runner, has_runner = correlate(a, b, max_lag, exclusion_frames)
+    seconds = -lag * frame_seconds
     confidence = (
         min(1.0, max(0.0, 1.0 - runner / peak))
         if peak > 0 and has_runner
@@ -138,22 +166,15 @@ def main():
     else:
         accepted, reason = True, "a single candidate stands out"
 
-    print(
-        json.dumps(
-            {
-                "a": args.a,
-                "b": args.b,
-                "offset_s": round(seconds, 3),
-                "peak": round(peak, 4),
-                "runner_up": round(runner, 4),
-                "confidence": round(confidence, 3),
-                "accepted": accepted,
-                "reason": reason,
-                "max_lag_s": args.max_lag,
-                "hop_s": args.hop / RATE * args.decimate,
-                "elapsed_s": round(time.perf_counter() - started, 3),
-            }
-        )
+    write_report(
+        args,
+        started,
+        round(seconds, 3),
+        round(peak, 4),
+        round(runner, 4),
+        round(confidence, 3),
+        accepted,
+        reason,
     )
     if not accepted:
         print(reason, file=sys.stderr)

@@ -126,7 +126,10 @@ func (h *handoffServer) stop() {
 
 // rotate makes a new pairing code, valid for a short while.
 func (h *handoffServer) rotate() string {
-	code, _ := h.rotatePairCode()
+	code, err := h.rotatePairCode()
+	if err != nil {
+		log.Printf("handoff: could not generate a pairing code: %v", err)
+	}
 	return code
 }
 

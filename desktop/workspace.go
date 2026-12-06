@@ -265,8 +265,7 @@ func (a *appState) diagnosticsPage(c *ui.Context) {
 					ui.Text(c, a.handoff.codeLine()).FontSize(textSmall).TextColor(colorText).
 						FontFeatures("tnum")
 					a.diagButton(c, "handoff-new-code", a.tr("New code", "换一个码"), 104, false, func() {
-						if a.handoff != nil {
-							a.handoff.rotate()
+						if a.handoff != nil && a.handoff.rotate() != "" {
 							log.Printf("handoff: made a new pairing code")
 						}
 					})

@@ -581,6 +581,12 @@ func TestShutdownBetweenCommitAndOldReleaseDoesNotWait(t *testing.T) {
 	session, opened := seekTxnFixture(t)
 	reached := make(chan struct{})
 	resume := make(chan struct{})
+	resumed := false
+	defer func() {
+		if !resumed {
+			close(resume)
+		}
+	}()
 	session.app.afterSeekCommit = func() {
 		close(reached)
 		<-resume
@@ -603,8 +609,26 @@ func TestShutdownBetweenCommitAndOldReleaseDoesNotWait(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("shutdown waited for a committed transaction")
 	}
+	txn := session.app.seekInFlight()
+	if txn == nil {
+		t.Fatal("the transaction lost its slot before cleanup completed")
+	}
+	select {
+	case <-txn.done:
+		t.Fatal("the transaction finished before the installed commit was finalized")
+	case <-time.After(seekDispatchWait + 100*time.Millisecond):
+	}
 	close(resume)
+	resumed = true
+	select {
+	case <-txn.done:
+	case <-time.After(2 * seekDispatchWait):
+		t.Fatal("the installed commit did not finish")
+	}
 	waitSeekTxn(t, session.app)
+	if report, ok := session.app.lastReport(); !ok || report.Phase != replayCommitted {
+		t.Fatalf("the installed transaction did not publish its commit: %+v", report)
+	}
 	if open, given := session.app.leaseStats(); open != 2 || given != 2 {
 		t.Fatalf("leases open=%d given=%d after the interleaving, want 2 and 2", open, given)
 	}

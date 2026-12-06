@@ -64,14 +64,15 @@ func (a *appState) commitSeekTxn(txn *seekTxn) {
 		player desktopPlayer
 		lease  *dvr.Lease
 	}
-	var previous []released
 	var refusal error
+	finished := make(chan struct{})
 	// Everything the commit depends on is checked in the same drawing-thread
 	// step that installs the new resources. Checking source by source while
 	// installing them would leave the first source committed when the second
 	// one turns out to have moved; checking everything first and installing
 	// afterwards is what makes the commit all-or-nothing.
 	ran := a.seekOnMain(nil, func() {
+		defer close(finished)
 		// The decision to commit and the installation it authorises happen under
 		// the same lock. Ownership cannot change between "this transaction still
 		// owns the session" and the step that acts on it, and the slot is given
@@ -88,6 +89,7 @@ func (a *appState) commitSeekTxn(txn *seekTxn) {
 			refusal = err
 			return
 		}
+		previous := make([]released, 0, len(txn.steps))
 		for _, step := range txn.steps {
 			it := step.item
 			previous = append(previous, released{player: it.player, lease: it.replayLease})
@@ -120,22 +122,29 @@ func (a *appState) commitSeekTxn(txn *seekTxn) {
 		if a.afterSeekCommit != nil {
 			a.afterSeekCommit()
 		}
+		// An installed commit owns finalization even if the dispatch wait expires.
+		for _, old := range previous {
+			a.closeReplayPlayer(old.player, old.lease)
+		}
+		logf("seek", "committed %d recording(s) for event %s; each player is on the file cut for it, and the target sits %s into that file",
+			len(txn.steps), shortDuration(txn.event), shortDuration(deepestPosition(txn.prepared)))
+		txn.noticeOnce.Do(func() { a.publishReport(txn.reportFor(replayCommitted, "")) })
+		a.clearSeek(txn)
 	})
 	if !ran {
 		a.abortSeekTxn(txn, "the session did not run the commit step in time")
+		a.seekMu.Lock()
+		committed := txn.committed
+		a.seekMu.Unlock()
+		if committed {
+			<-finished
+		}
 		return
 	}
 	if refusal != nil {
 		a.abortSeekTxn(txn, refusal.Error())
 		return
 	}
-	for _, old := range previous {
-		a.closeReplayPlayer(old.player, old.lease)
-	}
-	logf("seek", "committed %d recording(s) for event %s; each player is on the file cut for it, and the target sits %s into that file",
-		len(txn.steps), shortDuration(txn.event), shortDuration(deepestPosition(txn.prepared)))
-	txn.noticeOnce.Do(func() { a.publishReport(txn.reportFor(replayCommitted, "")) })
-	a.clearSeek(txn)
 }
 
 // abortSeekTxn gives back every file and player the attempt took. The items keep

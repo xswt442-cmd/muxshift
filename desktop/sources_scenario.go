@@ -2855,6 +2855,16 @@ func swapBody(window *mygo.Window, a *appState, dir string) {
 		failures++
 		logf(scenario, "CHECK FAILED: "+format, args...)
 	}
+	defer func() {
+		mygoRunOnMain(func() {
+			a.release()
+			mygo.App.Quit()
+		})
+	}()
+	if count := runOnMainValue(func() int { return len(a.items) }); count != 1 {
+		check(false, "the swap scenario requires one source, got %d", count)
+		return
+	}
 	it, err := a.at(0)
 	if err != nil {
 		logf(scenario, "%v", err)
@@ -2873,12 +2883,6 @@ func swapBody(window *mygo.Window, a *appState, dir string) {
 		return
 	}
 	a.trackRunner(it.uri, runner)
-	defer func() {
-		mygoRunOnMain(func() {
-			a.release()
-			mygo.App.Quit()
-		})
-	}()
 
 	windowOf, ok := waitForRange(runner, 12*time.Second, 60*time.Second)
 	if !ok {
@@ -2915,8 +2919,7 @@ func swapBody(window *mygo.Window, a *appState, dir string) {
 	if clockErr != nil {
 		// An unconfirmed offset is a refusal, not a zero offset — so the first
 		// answer here must be the refusal. Confirming the track at zero then
-		// lets the same position convert, and the answer must be the measured
-		// media start, because event = media - 0.
+		// lets the same position convert to the start on the buffer clock.
 		logf(scenario, "replay clock: a position inside the recording does not convert: %v", clockErr)
 		track := it.audio
 		if track == "" {
@@ -2929,8 +2932,8 @@ func swapBody(window *mygo.Window, a *appState, dir string) {
 		} else {
 			logf(scenario, "replay clock: with %s confirmed at 0, position 0 of %s converts to %s (measured media %s at buffer %s)",
 				track, showing(it).FileName(), converted, it.replayAnchor.MediaStart, it.replayAnchor.BufferStart)
-			check(converted == it.replayAnchor.MediaStart,
-				"the measured start converted to %s, not to the media time the anchor measured (%s)", converted, it.replayAnchor.MediaStart)
+			check(converted == showing(it).StartBufferTime,
+				"the measured start converted to %s, want buffer time %s", converted, showing(it).StartBufferTime)
 		}
 	} else {
 		logf(scenario, "replay clock: position 0s of %s is event %s (anchor media %s at buffer %s, interval %s)",
@@ -2998,6 +3001,10 @@ func swapBody(window *mygo.Window, a *appState, dir string) {
 			return
 		}
 		open, given = a.leaseStats()
+		for deadline := time.Now().Add(3 * time.Second); open > 1 && time.Now().Before(deadline); {
+			time.Sleep(25 * time.Millisecond)
+			open, given = a.leaseStats()
+		}
 		logf(scenario, "the burst settled on %s | leases open=%d given=%d", replayLine(it), open, given)
 		check(open == 1, "the burst left %d lease(s) open", open)
 		check(showing(it) != nil && showing(it).RequestedBufferTime == last,

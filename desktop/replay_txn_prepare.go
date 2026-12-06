@@ -515,7 +515,7 @@ func (a *appState) settleSeekTxn(txn *seekTxn) error {
 			}
 			if failed >= 0 && failed < len(opened) && absDuration(frames[failed].position-opened[failed]) <= seekSettleTolerance {
 				return fmt.Errorf("%s could not settle at %s: it still reports %s, the position it opened at. The target is authorised, but this player could not report it; nothing was switched",
-					a.name(txn.steps[failed].item), txn.steps[failed].offset, frames[failed].position)
+					txn.steps[failed].sourceName, txn.steps[failed].offset, frames[failed].position)
 			}
 			return fmt.Errorf("did not settle on the target within %s: %s", wait, short)
 		}

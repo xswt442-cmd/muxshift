@@ -439,10 +439,10 @@ func TestAddSourceTrimsWhitespaceBeforeDeduplication(t *testing.T) {
 // bridge publication lifecycle used by the command-line entry.
 func TestServerUsesTimeoutsAndCloseRemovesBridgeFile(t *testing.T) {
 	bridgePath := filepath.Join(t.TempDir(), "bridge.json")
-	if err := os.WriteFile(bridgePath, []byte("{}\n"), 0o600); err != nil {
+	server := newServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	if err := server.publishBridge(bridgePath, bridgeFile{URL: "http://127.0.0.1:8812", Token: "first"}); err != nil {
 		t.Fatalf("write bridge: %v", err)
 	}
-	server := newServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), bridgePath)
 	if server.httpServer.ReadHeaderTimeout != 5*time.Second ||
 		server.httpServer.ReadTimeout != 15*time.Second ||
 		server.httpServer.WriteTimeout != 30*time.Second ||
@@ -454,6 +454,30 @@ func TestServerUsesTimeoutsAndCloseRemovesBridgeFile(t *testing.T) {
 	}
 	if _, err := os.Stat(bridgePath); !os.IsNotExist(err) {
 		t.Fatalf("bridge file still exists or stat failed: %v", err)
+	}
+}
+
+func TestClosingOldServerKeepsNewBridgeFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bridge.json")
+	oldServer, newInstance := newServer(nil), newServer(nil)
+	t.Cleanup(func() { _ = oldServer.Close(); _ = newInstance.Close() })
+	if err := oldServer.publishBridge(path, bridgeFile{URL: "http://127.0.0.1:8812", Token: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	want := bridgeFile{URL: "http://127.0.0.1:8813", Token: "second"}
+	if err := newInstance.publishBridge(path, want); err != nil {
+		t.Fatal(err)
+	}
+	if err := oldServer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got bridgeFile
+	if err := json.Unmarshal(data, &got); err != nil || got != want {
+		t.Fatalf("the published bridge does not belong to the new server: %v", err)
 	}
 }
 
@@ -485,7 +509,7 @@ func TestWriteBridgeFileReplacesWithoutLeavingTemporaryFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read directory: %v", err)
 	}
-	if len(entries) != 1 || entries[0].Name() != "bridge.json" {
+	if len(entries) != 2 || entries[0].Name() != "bridge.json" || entries[1].Name() != "bridge.json.lock" {
 		t.Fatalf("temporary bridge files remain: %v", entries)
 	}
 }

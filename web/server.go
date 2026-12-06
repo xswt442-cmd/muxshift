@@ -16,6 +16,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -29,6 +30,7 @@ import (
 	"time"
 
 	"github.com/xswt442-cmd/muxshift/core"
+	"github.com/xswt442-cmd/muxshift/internal/filelock"
 )
 
 //go:embed index.html app.js styles.css tokens.css icon.svg icon.png vendor
@@ -331,11 +333,12 @@ type bridgeFile struct {
 type Server struct {
 	httpServer *http.Server
 	bridgePath string
+	bridge     bridgeFile
 	closeOnce  sync.Once
 	closeErr   error
 }
 
-func newServer(handler http.Handler, bridgePath string) *Server {
+func newServer(handler http.Handler) *Server {
 	return &Server{
 		httpServer: &http.Server{
 			Handler:           handler,
@@ -344,8 +347,15 @@ func newServer(handler http.Handler, bridgePath string) *Server {
 			WriteTimeout:      30 * time.Second,
 			IdleTimeout:       60 * time.Second,
 		},
-		bridgePath: bridgePath,
 	}
+}
+
+func (s *Server) publishBridge(path string, bridge bridgeFile) error {
+	if err := writeBridgeFile(path, bridge); err != nil {
+		return err
+	}
+	s.bridgePath, s.bridge = path, bridge
+	return nil
 }
 
 func (s *Server) Serve(listener net.Listener) error {
@@ -361,10 +371,7 @@ func (s *Server) Close() error {
 		}
 		var bridgeErr error
 		if s.bridgePath != "" {
-			bridgeErr = os.Remove(s.bridgePath)
-			if errors.Is(bridgeErr, fs.ErrNotExist) {
-				bridgeErr = nil
-			}
+			bridgeErr = removeBridgeFile(s.bridgePath, s.bridge)
 		}
 		s.closeErr = errors.Join(serverErr, bridgeErr)
 	})
@@ -490,18 +497,59 @@ func writeBridgeFile(path string, bridge bridgeFile) error {
 	if err := temp.Close(); err != nil {
 		return err
 	}
-	var renameErr error
-	for attempt := 0; attempt < 10; attempt++ {
-		renameErr = os.Rename(tempPath, path)
-		if renameErr == nil {
+	return withBridgeLock(path, func() error {
+		var renameErr error
+		for attempt := 0; attempt < 10; attempt++ {
+			renameErr = os.Rename(tempPath, path)
+			if !errors.Is(renameErr, fs.ErrPermission) {
+				return renameErr
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		return renameErr
+	})
+}
+
+func removeBridgeFile(path string, owner bridgeFile) error {
+	return withBridgeLock(path, func() error {
+		file, err := os.Open(path)
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		if !errors.Is(renameErr, fs.ErrPermission) {
-			return renameErr
+		if err != nil {
+			return err
+		}
+		var current bridgeFile
+		readErr := json.NewDecoder(io.LimitReader(file, 4096)).Decode(&current)
+		if err := errors.Join(readErr, file.Close()); err != nil {
+			return err
+		}
+		if current != owner {
+			return nil
+		}
+		err = os.Remove(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	})
+}
+
+// Both publication and the ownership check use the same cross-process lock.
+func withBridgeLock(path string, update func() error) error {
+	var err error
+	for attempt := 0; attempt < 20; attempt++ {
+		var lock *filelock.Lock
+		lock, err = filelock.Acquire(path+".lock", true)
+		if err == nil {
+			return errors.Join(update(), lock.Close())
+		}
+		if !errors.Is(err, filelock.ErrLocked) {
+			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return renameErr
+	return fmt.Errorf("lock bridge file: %w", err)
 }
 
 func main() {
@@ -573,14 +621,14 @@ func main() {
 			bridgePath = filepath.Join(base, "MuxShift", "bridge.json")
 		}
 	}
+	webServer := newServer(handler)
 	if bridgePath != "" {
 		bridge := bridgeFile{URL: "http://" + listener.Addr().String(), Token: bridgeToken}
-		if err := writeBridgeFile(bridgePath, bridge); err != nil {
+		if err := webServer.publishBridge(bridgePath, bridge); err != nil {
 			log.Fatalf("muxshift-web: %v", err)
 		}
 		log.Printf("web: bridge file written to %s", bridgePath)
 	}
-	webServer := newServer(handler, bridgePath)
 	defer func() {
 		if err := webServer.Close(); err != nil {
 			log.Printf("web: close: %v", err)

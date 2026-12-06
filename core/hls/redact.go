@@ -23,7 +23,8 @@ func StripAddress(address string) string {
 	if address == "" {
 		return address
 	}
-	if parsed, err := url.Parse(address); err == nil &&
+	parsed, err := url.Parse(address)
+	if err == nil &&
 		parsed.Host != "" &&
 		parsed.User == nil &&
 		parsed.RawQuery == "" &&
@@ -42,7 +43,11 @@ func StripAddress(address string) string {
 	if authorityStart >= 0 {
 		rest := address[authorityStart:]
 		authorityEnd := len(rest)
-		if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+		if err == nil && parsed.Host != "" {
+			if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+				authorityEnd = end
+			}
+		} else if slash := strings.IndexByte(rest, '/'); slash >= 0 {
 			authorityEnd = slash
 		}
 		if at := strings.LastIndexByte(rest[:authorityEnd], '@'); at >= 0 {

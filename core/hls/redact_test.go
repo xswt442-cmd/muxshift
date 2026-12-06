@@ -67,6 +67,26 @@ func TestStripAddressHandlesQuestionAndHashInPassword(t *testing.T) {
 			want:    "https://cdn.example.com/live/index.m3u8",
 		},
 		{
+			name:    "question mark in password with secret query",
+			address: "https://user:p?ss@cdn.example.com/live.m3u8?token=SECRET",
+			want:    "https://cdn.example.com/live.m3u8",
+		},
+		{
+			name:    "at sign in query without path",
+			address: "https://cdn.example.com?email=a@b.com&token=TOP_SECRET_123",
+			want:    "https://cdn.example.com",
+		},
+		{
+			name:    "at sign and slash in query without path",
+			address: "https://cdn.example.com?email=a@b.com&redirect=/home&token=TOP_SECRET_123",
+			want:    "https://cdn.example.com",
+		},
+		{
+			name:    "at sign in fragment without path",
+			address: "https://cdn.example.com#user@host&key=SECRET",
+			want:    "https://cdn.example.com",
+		},
+		{
 			name:    "scheme relative",
 			address: "//user:password@cdn.example.com/live/index.m3u8?token=fixture",
 			want:    "//cdn.example.com/live/index.m3u8",
@@ -195,5 +215,40 @@ func TestRedactRewritesEveryAddressInTheText(t *testing.T) {
 		if !strings.Contains(got, keep) {
 			t.Fatalf("redacted text lost %q: %q", keep, got)
 		}
+	}
+}
+
+func TestRedactStripsAtSignQueriesAndFragments(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "query with email and secret",
+			input: `Get "https://cdn.example.com?email=a@b.com&token=TOP_SECRET_123": 403 Forbidden`,
+			want:  `Get "https://cdn.example.com": 403 Forbidden`,
+		},
+		{
+			name:  "query with email redirect slash and secret",
+			input: `Get "https://cdn.example.com?email=a@b.com&redirect=/home&token=TOP_SECRET_123": 403 Forbidden`,
+			want:  `Get "https://cdn.example.com": 403 Forbidden`,
+		},
+		{
+			name:  "fragment with at sign and secret",
+			input: `Get "https://cdn.example.com#user@host&key=SECRET": 403 Forbidden`,
+			want:  `Get "https://cdn.example.com": 403 Forbidden`,
+		},
+		{
+			name:  "question mark in password with secret query",
+			input: `Get "https://user:p?ss@cdn.example.com/live.m3u8?token=SECRET": 403 Forbidden`,
+			want:  `Get "https://cdn.example.com/live.m3u8": 403 Forbidden`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := Redact(test.input); got != test.want {
+				t.Fatalf("Redact = %q, want %q", got, test.want)
+			}
+		})
 	}
 }

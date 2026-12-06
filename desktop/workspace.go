@@ -107,7 +107,7 @@ func (a *appState) importRow(c *ui.Context) {
 			}
 			if a.importing != "" {
 				cancel := a.secondaryButton(c, "import-cancel", a.tr("Cancel", "取消"), 76, true, func() {
-					a.report(a.runCommand(command{Kind: commandCancelImport}))
+					a.runCommand(command{Kind: commandCancelImport})
 				})
 				cancel.Tooltip(a.tr("stop reading; nothing is added", "停止读取，不会添加") + " " + shortURI(a.importing))
 			}

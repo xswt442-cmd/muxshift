@@ -1394,7 +1394,7 @@ func runNarrow(window *mygo.Window, a *appState, dir string) {
 		})
 
 		mygoRunOnMain(func() {
-			a.report(a.runCommand(command{Kind: commandCancelImport}))
+			a.runCommand(command{Kind: commandCancelImport})
 		})
 		time.Sleep(700 * time.Millisecond)
 		step(window, a, dir, scenario, "3-cancelled.png", "after Cancel: nothing added, the row is idle again", func(_ *appState) {

@@ -189,13 +189,17 @@ func (r *dvrRunner) refreshAnchor() {
 	}
 	r.anchorMu.Lock()
 	defer r.anchorMu.Unlock()
+	if r.operationContext().Err() != nil {
+		return
+	}
 
 	target := point
 	tries := 1
-	if attempt := r.attempt; attempt != nil && covers(attempt.point, point) {
-		if !attempt.finished() {
-			return
-		}
+	attempt := r.attempt
+	if attempt != nil && !attempt.finished() {
+		return
+	}
+	if attempt != nil && covers(attempt.point, point) {
 		// A measurement that succeeded stands: a growing range does not make it
 		// stale. Only a failure is retried, and only once the buffer has stored a
 		// segment after the one that could not be read — retrying on every poll
@@ -213,7 +217,7 @@ func (r *dvrRunner) refreshAnchor() {
 		}
 	}
 
-	attempt := &anchorAttempt{point: target, done: make(chan struct{}), tries: tries}
+	attempt = &anchorAttempt{point: target, done: make(chan struct{}), tries: tries}
 	r.attempt = attempt
 	go func() {
 		defer close(attempt.done)

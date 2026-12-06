@@ -579,6 +579,12 @@ func TestShutdownBetweenCommitAndOldReleaseDoesNotWait(t *testing.T) {
 	// releases the previous players, then close. A shutdown that waited here
 	// would deadlock against the commit's drawing-thread release.
 	session, opened := seekTxnFixture(t)
+	previous := make([]*fakeSeekPlayer, 0, len(session.items))
+	for _, it := range session.items {
+		player := &fakeSeekPlayer{name: string(it.source.ID), ready: true}
+		it.player = player
+		previous = append(previous, player)
+	}
 	reached := make(chan struct{})
 	resume := make(chan struct{})
 	resumed := false
@@ -631,6 +637,11 @@ func TestShutdownBetweenCommitAndOldReleaseDoesNotWait(t *testing.T) {
 	}
 	if open, given := session.app.leaseStats(); open != 2 || given != 2 {
 		t.Fatalf("leases open=%d given=%d after the interleaving, want 2 and 2", open, given)
+	}
+	for _, player := range previous {
+		if !player.closed {
+			t.Fatalf("the previous player %s stayed open after the commit", player.name)
+		}
 	}
 	for _, player := range *opened {
 		if player.closed {

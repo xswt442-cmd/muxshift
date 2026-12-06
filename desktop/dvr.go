@@ -379,9 +379,8 @@ func (r *dvrRunner) stopRecording() {
 	r.waitForAnchor()
 }
 
-// waitForAnchor keeps shutdown from releasing the recording while the current
-// ffprobe still holds it. The timeout only bounds a broken child process; a
-// cancelled probe that obeys context returns before it.
+// waitForAnchor keeps shutdown from removing segment files while ffprobe is
+// reading them. Log a slow shutdown while the probe exits.
 func (r *dvrRunner) waitForAnchor() {
 	r.anchorMu.Lock()
 	attempt := r.attempt
@@ -393,6 +392,7 @@ func (r *dvrRunner) waitForAnchor() {
 	case <-attempt.done:
 	case <-time.After(2 * time.Second):
 		log.Printf("dvr: %s: ffprobe did not stop within 2s of cancellation", shortURI(r.uri))
+		<-attempt.done
 	}
 }
 

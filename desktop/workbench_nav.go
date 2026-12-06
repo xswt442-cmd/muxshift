@@ -376,7 +376,7 @@ func (a *appState) statusBar(c *ui.Context, width float32) {
 				TextColor(colorWarn).SingleLine()
 			if ui.Button(c.Key("status-cancel"), a.tr("Cancel", "取消")).Height(18).
 				Padding(0, spaceXs).FontSize(textMicro).Clicked() {
-				a.report(a.runCommand(command{Kind: commandCancelImport}))
+				a.runCommand(command{Kind: commandCancelImport})
 			}
 		}
 		if a.startupRestoreCancel != nil && ui.Button(c.Key("restore-cancel"), a.tr("Cancel recovery", "取消恢复")).Height(18).

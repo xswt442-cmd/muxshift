@@ -260,11 +260,11 @@ func TestMeasuredRangeStopsAuthorisingWhenEvicted(t *testing.T) {
 	if anchor, err := runner.bufferAnchor(dvr.Range{Start: 0, End: 2 * time.Second}); err == nil {
 		t.Fatalf("an evicted range was still authorised: %+v", anchor)
 	}
-	if anchor, err := runner.bufferAnchor(dvr.Range{Start: 2 * time.Second, End: 4 * time.Second}); err == nil {
+	if anchor, err := runner.bufferAnchor(dvr.Range{Start: 2 * time.Second, End: 4 * time.Second}); err == nil && anchor.BufferStart != 2*time.Second {
 		t.Fatalf("the new range used the anchor of the evicted one: %+v", anchor)
 	}
-	if _, err := runner.waitAnchor(ctx); err != nil {
-		t.Fatalf("wait for the new range measurement: %v", err)
+	if anchor, err := runner.waitBufferAnchor(ctx, dvr.Range{Start: 2 * time.Second, End: 4 * time.Second}); err != nil || anchor.BufferStart != 2*time.Second {
+		t.Fatalf("new range measurement = %+v, %v, want an anchor at 2s", anchor, err)
 	}
 }
 

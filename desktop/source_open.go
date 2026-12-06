@@ -385,19 +385,19 @@ func shouldAbandonImport(ready bool, err error) bool {
 // that never shows a frame is handed back, so a source nothing can play is not
 // counted in the window or picked up by the scene.
 func (a *appState) watchFirstOpen(it *item, generation int, keepSource bool) {
-	grace := firstOpenGrace
-	if keepSource {
-		grace = time.Minute
+	var expires <-chan time.Time
+	if !keepSource {
+		deadline := time.NewTimer(firstOpenGrace)
+		defer deadline.Stop()
+		expires = deadline.C
 	}
-	deadline := time.NewTimer(grace)
-	defer deadline.Stop()
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-a.closeDone:
 			return
-		case <-deadline.C:
+		case <-expires:
 			return
 		case <-ticker.C:
 		}

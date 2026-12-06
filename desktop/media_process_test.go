@@ -18,8 +18,7 @@ func TestAlignFfmpegArgsIncludeProtocolWhitelist(t *testing.T) {
 	}{
 		{name: "absolute file", input: filepath.Join(t.TempDir(), "capture 01.mkv"), protocols: "file"},
 		{name: "relative file", input: filepath.Join("media", "capture.m3u8"), protocols: "file"},
-		{name: "http replay", input: "http://127.0.0.1:8731/replay/index.m3u8", protocols: "http,https,tcp,tls,crypto"},
-		{name: "https hls", input: "https://media.example.test/live/index.m3u8?token=normal", protocols: "http,https,tcp,tls,crypto"},
+		{name: "relative colon path", input: "take:2.wav", protocols: "file"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -32,10 +31,25 @@ func TestAlignFfmpegArgsIncludeProtocolWhitelist(t *testing.T) {
 				t.Fatalf("protocol whitelist args = %q, want %q", args, test.protocols)
 			}
 			inputAt := argumentIndex(args, "-i")
-			if inputAt < 0 || inputAt+1 >= len(args) || args[inputAt+1] != test.input {
-				t.Fatalf("decoder args = %q, want input %q", args, test.input)
+			if protocolAt < 0 || inputAt < 0 || protocolAt > inputAt {
+				t.Fatalf("protocol whitelist must precede input: %q", args)
+			}
+			wantInput, err := filepath.Abs(test.input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if inputAt < 0 || inputAt+1 >= len(args) || args[inputAt+1] != wantInput {
+				t.Fatalf("decoder args = %q, want input %q", args, wantInput)
 			}
 		})
+	}
+}
+
+func TestAlignmentDecoderRefusesNetworkAddresses(t *testing.T) {
+	for _, input := range []string{"http://127.0.0.1/private.m3u8", "https://media.example/live.m3u8"} {
+		if _, err := decodeCommandArgs(input, 0, time.Second); err == nil {
+			t.Errorf("network input %q was accepted by the alignment decoder", input)
+		}
 	}
 }
 

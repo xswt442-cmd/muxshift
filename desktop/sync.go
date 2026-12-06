@@ -423,7 +423,15 @@ func (a *appState) applyTransportPlan(plan transportPlan, play bool) []string {
 	}
 	problems := make([]string, 0, 1)
 	for _, it := range plan.items {
+		if it == nil {
+			problems = append(problems, "source: no player")
+			continue
+		}
 		player := it.outputPlayer()
+		if player == nil {
+			problems = append(problems, fmt.Sprintf("%s: no player", a.name(it)))
+			continue
+		}
 		if play {
 			player.Play()
 		} else {

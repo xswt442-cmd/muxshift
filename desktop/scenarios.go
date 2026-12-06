@@ -53,6 +53,17 @@ func scenarioName() string {
 
 func validateScenarioRun(runtime *runtimeConfig) error {
 	if !scenarioActive() {
+		var supplied bool
+		flag.CommandLine.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "dir", "replay-url", "retry-probe", "retry-probe-pause", "retry-probe-boundary", "retry-probe-retry",
+				"scenario-extra", "scenario-decoder", "scenario-outage", "at", "offset", "common-shift":
+				supplied = true
+			}
+		})
+		if supplied {
+			return fmt.Errorf("scenario-only options require -scenario")
+		}
 		return nil
 	}
 	if extraMedia != "" && activeScenario != "sourcememory" {

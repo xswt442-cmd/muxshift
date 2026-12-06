@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -120,5 +121,15 @@ func TestStageTransportUsesStageMembersAndConditionallyAddsSyncGroup(t *testing.
 	}
 	if !app.playing() {
 		t.Fatal("stage playback state did not read the independent member in the same plan")
+	}
+}
+
+func TestTransportPlanReportsMissingPlayer(t *testing.T) {
+	app := &appState{stageState: stageState{sync: newSyncState()}}
+	member := &item{uri: "local-source.m3u8"}
+	app.items = []*item{member}
+	problems := app.applyTransportPlan(transportPlan{items: []*item{member}}, true)
+	if len(problems) != 1 || !strings.HasSuffix(problems[0], ": no player") {
+		t.Fatalf("transport problems = %q, want missing-player report", problems)
 	}
 }

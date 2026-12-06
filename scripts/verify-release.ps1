@@ -83,7 +83,8 @@ try {
 
     $infoLines = & go version -m $exe
     if ($LASTEXITCODE -ne 0) { throw "go version -m failed with exit code $LASTEXITCODE" }
-    $info = $infoLines -join "`n"
+    # go version prints the inspected filename before the embedded metadata.
+    $info = ($infoLines | Select-Object -Skip 1) -join "`n"
     if ($info -notmatch "-trimpath=true") {
         throw "the binary was not built with -trimpath"
     }

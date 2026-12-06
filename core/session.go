@@ -798,7 +798,7 @@ func cleanURI(uri string) (string, error) {
 	if strings.Contains(clean, "://") || schemeRelative {
 		parsed, err := url.Parse(clean)
 		if err != nil {
-			return "", fmt.Errorf("%w: %v", ErrInvalid, err)
+			return "", fmt.Errorf("%w: malformed source address", ErrInvalid)
 		}
 		if parsed.User != nil {
 			return "", ErrCredentialsInURI

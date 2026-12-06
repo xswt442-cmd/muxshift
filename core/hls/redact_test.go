@@ -59,17 +59,17 @@ func TestStripAddressHandlesQuestionAndHashInPassword(t *testing.T) {
 		{
 			name:    "question mark in password",
 			address: "https://user:p?ss@cdn.example.com/live/index.m3u8?token=fixture",
-			want:    "https://cdn.example.com/live/index.m3u8",
+			want:    "https://[redacted]",
 		},
 		{
 			name:    "hash in password",
 			address: "https://user:p#ss@cdn.example.com/live/index.m3u8?token=fixture",
-			want:    "https://cdn.example.com/live/index.m3u8",
+			want:    "https://[redacted]",
 		},
 		{
 			name:    "question mark in password with secret query",
 			address: "https://user:p?ss@cdn.example.com/live.m3u8?token=SECRET",
-			want:    "https://cdn.example.com/live.m3u8",
+			want:    "https://[redacted]",
 		},
 		{
 			name:    "at sign in query without path",
@@ -242,7 +242,7 @@ func TestRedactStripsAtSignQueriesAndFragments(t *testing.T) {
 		{
 			name:  "question mark in password with secret query",
 			input: `Get "https://user:p?ss@cdn.example.com/live.m3u8?token=SECRET": 403 Forbidden`,
-			want:  `Get "https://cdn.example.com/live.m3u8": 403 Forbidden`,
+			want:  `Get "https://[redacted]": 403 Forbidden`,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

@@ -43,12 +43,13 @@ func StripAddress(address string) string {
 	if authorityStart >= 0 {
 		rest := address[authorityStart:]
 		authorityEnd := len(rest)
-		if err == nil && parsed.Host != "" {
-			if end := strings.IndexAny(rest, "/?#"); end >= 0 {
-				authorityEnd = end
-			}
-		} else if slash := strings.IndexByte(rest, '/'); slash >= 0 {
-			authorityEnd = slash
+		if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+			authorityEnd = end
+		}
+		if err != nil {
+			// A malformed authority cannot reliably distinguish credentials
+			// from a query or fragment. Keep only the scheme in this case.
+			return address[:authorityStart] + "[redacted]"
 		}
 		if at := strings.LastIndexByte(rest[:authorityEnd], '@'); at >= 0 {
 			rest = rest[at+1:]
@@ -82,6 +83,9 @@ func Redact(text string) string {
 	scan:
 		for end < len(rest) {
 			if strings.ContainsRune(delimiters, rune(rest[end])) {
+				break
+			}
+			if end > start && strings.HasPrefix(rest[end:], ")(") && hasAddressPrefix(rest[end+2:]) {
 				break
 			}
 			switch rest[end] {
@@ -126,16 +130,23 @@ func Redact(text string) string {
 // indexAddress finds the next media or proxy address in text, or -1.
 func indexAddress(text string) int {
 	for i := range len(text) {
-		switch text[i] {
-		case 'h', 'H', 's', 'S', 'r', 'R', 'f', 'F':
-			for _, prefix := range []string{"http://", "https://", "socks://", "socks4://", "socks4a://", "socks5://", "socks5h://", "rtsp://", "rtsps://", "rtmp://", "rtmps://", "ftp://"} {
-				if len(text)-i >= len(prefix) && strings.EqualFold(text[i:i+len(prefix)], prefix) {
-					return i
-				}
-			}
+		if hasAddressPrefix(text[i:]) {
+			return i
 		}
 	}
 	return -1
+}
+
+func hasAddressPrefix(text string) bool {
+	if text == "" || !strings.ContainsRune("hHsSrRfF", rune(text[0])) {
+		return false
+	}
+	for _, prefix := range []string{"http://", "https://", "socks://", "socks4://", "socks4a://", "socks5://", "socks5h://", "rtsp://", "rtsps://", "rtmp://", "rtmps://", "ftp://"} {
+		if len(text) >= len(prefix) && strings.EqualFold(text[:len(prefix)], prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // readFailure retains known causes without exposing an original transport

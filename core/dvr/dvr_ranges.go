@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xswt442-cmd/muxshift/core"
 	"github.com/xswt442-cmd/muxshift/core/hls"
 )
 
@@ -108,39 +109,21 @@ func (b *Buffer) setPendingGapLocked() {
 	b.pending.Reason = strings.Join(reasons, "; ")
 }
 
-// prepareIncomingLocked closes only the missing media before an incoming
-// segment. Failures at later sequence numbers stay open and move after the
-// incoming segment once it is stored. The caller holds the lock.
-func (b *Buffer) prepareIncomingLocked(segment hls.Segment) bool {
-	sequence := segment.Sequence
-	delete(b.pendingFailures, sequence)
-	earlier := b.takeEarlierFailuresLocked(sequence)
-	if b.seen && uint64(sequence) > b.expected {
-		earlier = append(earlier, fmt.Sprintf("playlist skipped from segment %d to %d", b.expected-1, sequence))
-	}
-	if len(earlier) == 0 {
-		if len(b.pendingFailures) == 0 {
-			b.discardPendingLocked()
-		}
-		return false
-	}
-	b.closeGapBeforeLocked(segment, strings.Join(earlier, "; "))
-	return true
-}
-
-// takeEarlierFailuresLocked removes and returns failures for sequences before
-// the incoming segment. Later failures remain in the open set.
-func (b *Buffer) takeEarlierFailuresLocked(sequence int) []string {
+// incomingGapLocked computes a gap without changing the buffer before publication.
+func (b *Buffer) incomingGapLocked(segment hls.Segment) (*Gap, error) {
 	type failedReason struct {
 		sequence int
 		reason   string
 	}
 	var earlier []failedReason
 	for failed, reason := range b.pendingFailures {
-		if failed < sequence {
+		if failed < segment.Sequence {
 			earlier = append(earlier, failedReason{sequence: failed, reason: reason})
-			delete(b.pendingFailures, failed)
 		}
+	}
+	skipped := b.seen && uint64(segment.Sequence) > b.expected
+	if len(earlier) == 0 && !skipped {
+		return nil, nil
 	}
 	sort.Slice(earlier, func(i, j int) bool {
 		return earlier[i].sequence < earlier[j].sequence
@@ -149,29 +132,41 @@ func (b *Buffer) takeEarlierFailuresLocked(sequence int) []string {
 	for _, failed := range earlier {
 		reasons = append(reasons, failed.reason)
 	}
-	return reasons
-}
-
-// closeGapBeforeLocked measures and closes the gap in front of next. It leaves
-// later failed sequences in pendingFailures. The caller holds the lock.
-func (b *Buffer) closeGapBeforeLocked(next hls.Segment, reason string) {
-	hadFailure := b.pending != nil
-	if b.pending == nil {
-		gap := Gap{Start: b.next, End: b.next}
-		b.gaps = append(b.gaps, gap)
-		b.pending = &b.gaps[len(b.gaps)-1]
+	if skipped {
+		reasons = append(reasons, fmt.Sprintf("playlist skipped from segment %d to %d", b.expected-1, segment.Sequence))
 	}
-	b.pending.Reason = reason
-	if last := b.last(); last != nil && last.HasProgramDateTime && next.HasProgramDateTime {
-		if length, ok := subTime(next.ProgramDateTime.Sub(last.ProgramDateTime), last.Duration); ok && (length > 0 || length == 0 && !hadFailure) {
-			if end, ok := addTime(b.next, length); ok {
-				b.pending.End = end
-				b.pending.KnownLength = true
-				b.next = end
+	gap := &Gap{Start: b.next, End: b.next, Reason: strings.Join(reasons, "; ")}
+	if last := b.last(); last != nil && last.HasProgramDateTime && segment.HasProgramDateTime {
+		if length, ok := subTime(segment.ProgramDateTime.Sub(last.ProgramDateTime), last.Duration); ok && (length > 0 || length == 0 && len(earlier) == 0) {
+			end, ok := addTime(b.next, length)
+			if !ok {
+				return nil, core.ErrTimeRange
 			}
+			gap.End = end
+			gap.KnownLength = true
 		}
 	}
-	b.pending = nil
+	return gap, nil
+}
+
+// acceptIncomingLocked consumes failures through the published sequence. Later
+// failures remain open on the new clock. The caller holds the lock.
+func (b *Buffer) acceptIncomingLocked(sequence int, gap *Gap) {
+	for failed := range b.pendingFailures {
+		if failed <= sequence {
+			delete(b.pendingFailures, failed)
+		}
+	}
+	if gap != nil {
+		if b.pending != nil {
+			*b.pending = *gap
+			b.pending = nil
+		} else {
+			b.gaps = append(b.gaps, *gap)
+		}
+	} else if len(b.pendingFailures) == 0 {
+		b.discardPendingLocked()
+	}
 }
 
 // discardPendingLocked withdraws an open gap when the exact segment that failed

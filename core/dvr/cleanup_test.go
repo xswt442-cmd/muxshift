@@ -6,6 +6,31 @@ import (
 	"testing"
 )
 
+func TestEvictRetriesAnUnremovedSegment(t *testing.T) {
+	buffer, _, _ := recBuffer(t, "source-1")
+	first := buffer.Segments()[0]
+	before := buffer.Bytes()
+	buffer.opts.MaxBytes = before - first.Bytes
+	if buffer.opts.MaxBytes <= 0 {
+		t.Fatal("the fixture needs more than one segment")
+	}
+	unblock := blockRemoval(t, first.Path)
+	blocked := true
+	defer func() {
+		if blocked {
+			unblock()
+		}
+	}()
+	if removed := buffer.Evict(nil); len(removed) != 0 || buffer.Bytes() != before {
+		t.Fatalf("failed eviction reported %v and %d bytes, want no removal and %d bytes", removed, buffer.Bytes(), before)
+	}
+	unblock()
+	blocked = false
+	if removed := buffer.Evict(nil); len(removed) != 1 || removed[0] != first.Sequence || buffer.Bytes() != before-first.Bytes {
+		t.Fatalf("retry removed %v and left %d bytes, want segment %d and %d bytes", removed, buffer.Bytes(), first.Sequence, before-first.Bytes)
+	}
+}
+
 // TestDropUnleasedKeepsWhatAPlayerHolds is the property the diagnostics page
 // leans on: a cleanup pass removes the recordings nobody reads, reports the one a
 // player holds with that reason, and accounts for the bytes it freed.

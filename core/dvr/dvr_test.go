@@ -510,6 +510,38 @@ func TestMaxSequenceCannotReenterAfterEviction(t *testing.T) {
 	}
 }
 
+func TestAddRejectsUnrepresentableEndBeforePublication(t *testing.T) {
+	server := vodServer(t)
+	buffer, err := New(Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = buffer.Close() })
+	ctx := context.Background()
+	segment := readPlaylist(t, server.URL+"/vod/index.m3u8").Segments[0]
+	segment.Duration = time.Duration(math.MaxInt64) - time.Second
+	first, err := buffer.Add(ctx, server.Client(), segment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	segment.Sequence++
+	segment.Duration = 2 * time.Second
+	if _, err := buffer.Add(ctx, server.Client(), segment); !errors.Is(err, core.ErrTimeRange) {
+		t.Fatalf("unrepresentable end returned %v, want ErrTimeRange", err)
+	}
+	if _, err := os.Stat(buffer.segmentPath(segment.Sequence)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rejected segment published a file: %v", err)
+	}
+	if buffer.Bytes() != first.Bytes || len(buffer.Gaps()) != 0 {
+		t.Fatal("rejected segment changed the size or gap state")
+	}
+	segment.Duration = time.Second
+	last, err := buffer.Add(ctx, server.Client(), segment)
+	if err != nil || last.Start != first.End || last.End != time.Duration(math.MaxInt64) {
+		t.Fatalf("valid retry = %+v, %v", last, err)
+	}
+}
+
 func TestEvictKeepsProtectedSegments(t *testing.T) {
 	server := vodServer(t)
 	dir := t.TempDir()

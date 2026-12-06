@@ -2,6 +2,7 @@ package dvr
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -131,6 +132,17 @@ func (b *Buffer) Add(ctx context.Context, client *http.Client, segment hls.Segme
 		b.discardSegmentTemp(temp)
 		return Segment{}, duplicateSegmentError(segment.Sequence)
 	}
+	gap, timeErr := b.incomingGapLocked(segment)
+	start := b.next
+	if gap != nil {
+		start = gap.End
+	}
+	end, endOK := addTime(start, segment.Duration)
+	if timeErr != nil || !endOK {
+		b.mu.Unlock()
+		b.discardSegmentTemp(temp)
+		return Segment{}, fmt.Errorf("add segment %d: %w", segment.Sequence, core.ErrTimeRange)
+	}
 
 	path := b.segmentPath(segment.Sequence)
 	if err := os.Rename(temp, path); err != nil {
@@ -140,8 +152,8 @@ func (b *Buffer) Add(ctx context.Context, client *http.Client, segment hls.Segme
 		return Segment{}, fmt.Errorf("%w: %v", ErrNoSpace, err)
 	}
 
-	split := b.prepareIncomingLocked(segment)
-	start := b.next
+	b.acceptIncomingLocked(segment.Sequence, gap)
+	split := gap != nil
 	if b.seen && segment.Discontinuity {
 		// The playlist says this segment's timestamps do not follow the
 		// previous one, so the two cannot share a replayable range. The media
@@ -154,7 +166,7 @@ func (b *Buffer) Add(ctx context.Context, client *http.Client, segment hls.Segme
 	stored := Segment{
 		Sequence:           segment.Sequence,
 		Start:              start,
-		End:                start + segment.Duration,
+		End:                end,
 		Duration:           segment.Duration,
 		Path:               path,
 		Bytes:              int64(len(body)),
@@ -220,12 +232,11 @@ func (b *Buffer) discardSegmentTemp(path string) {
 // ordered-window rule for callers that deliberately hold a range.
 func (b *Buffer) Evict(protect func(Segment) bool) []int {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.closed {
-		b.mu.Unlock()
 		return nil
 	}
 	removed := make([]int, 0, len(b.segments))
-	removedPaths := make([]string, 0, len(b.segments))
 	for len(b.segments) > 0 && b.over() {
 		index := -1
 		for i, segment := range b.segments {
@@ -242,14 +253,13 @@ func (b *Buffer) Evict(protect func(Segment) bool) []int {
 			break
 		}
 		oldest := b.segments[index]
+		if err := os.Remove(oldest.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			b.lastRemoveErr = fmt.Errorf("remove segment %d: %w", oldest.Sequence, err)
+			break
+		}
 		b.segments = append(b.segments[:index], b.segments[index+1:]...)
 		b.bytes -= oldest.Bytes
 		removed = append(removed, oldest.Sequence)
-		removedPaths = append(removedPaths, oldest.Path)
-	}
-	b.mu.Unlock()
-	for _, path := range removedPaths {
-		_ = os.Remove(path)
 	}
 	return removed
 }

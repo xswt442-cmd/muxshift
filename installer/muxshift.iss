@@ -56,6 +56,8 @@ CloseApplications=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+; Inno Setup 6 does not ship ChineseSimplified.isl, so the installer uses the
+; built-in English language instead of failing on a missing compiler file.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -63,9 +65,15 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#MySourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\extension"
+Type: filesandordirs; Name: "{app}\docs"
+Type: files; Name: "{autoprograms}\MuxShift.lnk"
+Type: files; Name: "{autoprograms}\Uninstall MuxShift.lnk"
+
 [Icons]
-Name: "{autoprograms}\MuxShift"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
-Name: "{autoprograms}\Uninstall MuxShift"; Filename: "{uninstallexe}"
+Name: "{autoprograms}\MuxShift\MuxShift"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
+Name: "{autoprograms}\MuxShift\Uninstall MuxShift"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\MuxShift"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]

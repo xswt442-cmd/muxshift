@@ -227,9 +227,8 @@ func (b *Buffer) discardSegmentTemp(path string) {
 }
 
 // Evict removes segments while the buffer is over its byte or retention limit.
-// Segments pinned by an active recording are skipped. A caller-provided protect
-// still stops eviction before the first protected segment, preserving the
-// ordered-window rule for callers that deliberately hold a range.
+// Both active-recording pins and a caller-provided protect predicate stop
+// eviction at the first protected segment, preserving the ordered-window rule.
 func (b *Buffer) Evict(protect func(Segment) bool) []int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -238,26 +237,15 @@ func (b *Buffer) Evict(protect func(Segment) bool) []int {
 	}
 	removed := make([]int, 0, len(b.segments))
 	for len(b.segments) > 0 && b.over() {
-		index := -1
-		for i, segment := range b.segments {
-			if b.pinnedLocked(segment.Sequence) {
-				continue
-			}
-			if protect != nil && protect(segment) {
-				break
-			}
-			index = i
+		oldest := b.segments[0]
+		if b.pinnedLocked(oldest.Sequence) || (protect != nil && protect(oldest)) {
 			break
 		}
-		if index < 0 {
-			break
-		}
-		oldest := b.segments[index]
 		if err := os.Remove(oldest.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			b.lastRemoveErr = fmt.Errorf("remove segment %d: %w", oldest.Sequence, err)
 			break
 		}
-		b.segments = append(b.segments[:index], b.segments[index+1:]...)
+		b.segments = append(b.segments[:0], b.segments[1:]...)
 		b.bytes -= oldest.Bytes
 		removed = append(removed, oldest.Sequence)
 	}
@@ -329,7 +317,7 @@ func fetchSegment(ctx context.Context, client *http.Client, raw string) ([]byte,
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSegmentSize+1))
 	if err != nil {
-		return nil, fmt.Errorf("fetch segment: %v", err)
+		return nil, fmt.Errorf("fetch segment: %w", err)
 	}
 	if len(body) > maxSegmentSize {
 		return nil, fmt.Errorf("%w: %d bytes", ErrTooLarge, len(body))

@@ -914,3 +914,76 @@ func TestOldestSegmentKeepsItsOwnEpoch(t *testing.T) {
 		t.Fatalf("an empty buffer reports %v, want ErrNoRange", err)
 	}
 }
+
+func TestAddMidBodyCancelAndTimeoutPreserveCauseAndRedactURL(t *testing.T) {
+	tests := []struct {
+		name      string
+		wantCause error
+		makeCtx   func(bodyStarted <-chan struct{}) (context.Context, context.CancelFunc)
+	}{
+		{
+			name:      "canceled mid-body",
+			wantCause: context.Canceled,
+			makeCtx: func(bodyStarted <-chan struct{}) (context.Context, context.CancelFunc) {
+				ctx, cancel := context.WithCancel(context.Background())
+				go func() {
+					<-bodyStarted
+					cancel()
+				}()
+				return ctx, cancel
+			},
+		},
+		{
+			name:      "deadline exceeded mid-body",
+			wantCause: context.DeadlineExceeded,
+			makeCtx: func(_ <-chan struct{}) (context.Context, context.CancelFunc) {
+				return context.WithTimeout(context.Background(), 120*time.Millisecond)
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			bodyStarted := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte{syncByte})
+				if flusher, ok := w.(http.Flusher); ok {
+					flusher.Flush()
+				}
+				close(bodyStarted)
+				<-r.Context().Done()
+			}))
+			t.Cleanup(server.Close)
+
+			buffer, err := New(Options{Dir: t.TempDir()})
+			if err != nil {
+				t.Fatalf("new buffer: %v", err)
+			}
+			t.Cleanup(func() { _ = buffer.Close() })
+
+			ctx, cancel := test.makeCtx(bodyStarted)
+			defer cancel()
+
+			segment := hls.Segment{
+				Sequence: 4,
+				Duration: 2 * time.Second,
+				URI:      server.URL + "/seg4.ts?token=TOP_SECRET_123",
+			}
+			_, err = buffer.Add(ctx, server.Client(), segment)
+			if !errors.Is(err, test.wantCause) {
+				t.Fatalf("add error = %v, want %v", err, test.wantCause)
+			}
+			if strings.Contains(err.Error(), "TOP_SECRET_123") || strings.Contains(err.Error(), "?token=") {
+				t.Fatalf("returned error keeps signed address: %v", err)
+			}
+			gaps := buffer.Gaps()
+			if len(gaps) != 1 {
+				t.Fatalf("gaps = %+v, want 1", gaps)
+			}
+			if strings.Contains(gaps[0].Reason, "TOP_SECRET_123") || strings.Contains(gaps[0].Reason, "?token=") {
+				t.Fatalf("gap reason keeps signed address: %q", gaps[0].Reason)
+			}
+		})
+	}
+}

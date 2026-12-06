@@ -273,3 +273,103 @@ func TestCloseKeepsInFlightSegmentTempUntilCleanup(t *testing.T) {
 		t.Fatalf("directory remains after temporary-file cleanup: %v", err)
 	}
 }
+
+func TestEvictStopsAtPinnedSegmentUnderRetention(t *testing.T) {
+	server := vodServer(t)
+	info := readPlaylist(t, server.URL+"/vod/index.m3u8")
+	buffer, err := New(Options{Dir: filepath.Join(t.TempDir(), "buffer"), Retention: 4 * time.Second})
+	if err != nil {
+		t.Fatalf("new buffer: %v", err)
+	}
+	t.Cleanup(func() { _ = buffer.Close() })
+
+	seg0 := info.Segments[0]
+	seg0.Sequence = 0
+	if _, err := buffer.Add(context.Background(), server.Client(), seg0); err != nil {
+		t.Fatalf("add segment 0: %v", err)
+	}
+	plan, err := buffer.prepareRecording(0)
+	if err != nil {
+		t.Fatalf("prepare recording: %v", err)
+	}
+
+	for seq := 1; seq <= 2; seq++ {
+		seg := info.Segments[1]
+		seg.Sequence = seq
+		if _, err := buffer.Add(context.Background(), server.Client(), seg); err != nil {
+			t.Fatalf("add segment %d: %v", seq, err)
+		}
+	}
+
+	if removed := buffer.Evict(nil); len(removed) != 0 {
+		t.Fatalf("evicted while segment 0 pinned = %v, want none", removed)
+	}
+	segments := buffer.Segments()
+	if len(segments) != 3 || segments[0].Sequence != 0 || segments[1].Sequence != 1 || segments[2].Sequence != 2 {
+		t.Fatalf("segments while pinned = %+v, want sequences [0 1 2]", segments)
+	}
+
+	buffer.abandonRecording(plan)
+	removed := buffer.Evict(nil)
+	if len(removed) != 1 || removed[0] != 0 {
+		t.Fatalf("evicted after unpin = %v, want [0]", removed)
+	}
+	segments = buffer.Segments()
+	if len(segments) != 2 || segments[0].Sequence != 1 || segments[1].Sequence != 2 {
+		t.Fatalf("remaining segments = %+v, want sequences [1 2]", segments)
+	}
+}
+
+func TestEvictStopsAtPinnedSegmentUnderMaxBytes(t *testing.T) {
+	server := vodServer(t)
+	info := readPlaylist(t, server.URL+"/vod/index.m3u8")
+	buffer, err := New(Options{Dir: filepath.Join(t.TempDir(), "buffer")})
+	if err != nil {
+		t.Fatalf("new buffer: %v", err)
+	}
+	t.Cleanup(func() { _ = buffer.Close() })
+
+	seg0 := info.Segments[0]
+	seg0.Sequence = 0
+	stored0, err := buffer.Add(context.Background(), server.Client(), seg0)
+	if err != nil {
+		t.Fatalf("add segment 0: %v", err)
+	}
+	buffer.mu.Lock()
+	buffer.opts.MaxBytes = stored0.Bytes
+	buffer.mu.Unlock()
+
+	plan, err := buffer.prepareRecording(0)
+	if err != nil {
+		t.Fatalf("prepare recording: %v", err)
+	}
+
+	for seq := 1; seq <= 2; seq++ {
+		seg := info.Segments[0]
+		seg.Sequence = seq
+		if _, err := buffer.Add(context.Background(), server.Client(), seg); err != nil {
+			t.Fatalf("add segment %d: %v", seq, err)
+		}
+	}
+
+	if removed := buffer.Evict(nil); len(removed) != 0 {
+		t.Fatalf("evicted while segment 0 pinned = %v, want none", removed)
+	}
+	if ranges := buffer.Ranges(); len(ranges) != 1 {
+		t.Fatalf("ranges while pinned = %+v, want 1 contiguous range", ranges)
+	}
+	segments := buffer.Segments()
+	if len(segments) != 3 || segments[0].Sequence != 0 || segments[1].Sequence != 1 || segments[2].Sequence != 2 {
+		t.Fatalf("segments while pinned = %+v, want sequences [0 1 2]", segments)
+	}
+
+	buffer.abandonRecording(plan)
+	removed := buffer.Evict(nil)
+	if len(removed) != 2 || removed[0] != 0 || removed[1] != 1 {
+		t.Fatalf("evicted after unpin = %v, want [0 1]", removed)
+	}
+	segments = buffer.Segments()
+	if len(segments) != 1 || segments[0].Sequence != 2 {
+		t.Fatalf("remaining segments = %+v, want sequence [2]", segments)
+	}
+}

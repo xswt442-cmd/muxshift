@@ -9,9 +9,9 @@
   </p>
   <p>
     <a href="https://github.com/xswt442-cmd/muxshift/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/xswt442-cmd/muxshift/actions/workflows/ci.yml/badge.svg?branch=dev"></a>
-    <a href="https://github.com/xswt442-cmd/muxshift/releases"><img alt="release" src="https://img.shields.io/badge/release-v0.0.5-5d77f5"></a>
+    <a href="https://github.com/xswt442-cmd/muxshift/releases"><img alt="release" src="https://img.shields.io/github/v/release/xswt442-cmd/muxshift?color=5d77f5"></a>
     <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-5d77f5"></a>
-    <a href="go.mod"><img alt="Go 1.27" src="https://img.shields.io/badge/go-1.27-5d77f5"></a>
+    <a href="go.mod"><img alt="Go 1.27.4" src="https://img.shields.io/badge/go-1.27.4-5d77f5"></a>
   </p>
 </div>
 
@@ -38,7 +38,7 @@
 
 ## 快速开始
 
-根模块需要 Go 1.27 或更新版本，桌面模块需要 Go 1.27.3 或更新版本。
+根模块与桌面模块都需要 Go 1.27.4 或更新版本。
 
 ```sh
 go test ./...
@@ -60,9 +60,9 @@ go run ./web -media-root <媒体目录> \
   -media /media/hls-vod/index.m3u8 -media /media/hls-vod/second.m3u8
 ```
 
-启动后它会打印一个带令牌的地址 `http://127.0.0.1:<端口>/?token=<令牌>`。令牌只在地址里出现一次：服务随即把它换成 HttpOnly cookie，页面立即从地址栏移除令牌。
+启动后会打印 `http://127.0.0.1:<端口>/?token=<令牌>`。页面把令牌转入内存，API 和 hls.js 请求通过 `X-MuxShift-Token` 发送令牌。同源 MP4 地址使用 `token` 查询参数。本地 HLS 需要浏览器支持 Media Source Extensions。重新加载页面时，请使用启动时打印的地址。
 
-使用代理的机器：桌面端先读 `HTTP_PROXY` 和 `HTTPS_PROXY`。两个变量都没有设置时，沿用 Windows「Internet 选项」里的代理配置，HTTP 与 HTTPS 分开应用；`ProxyOverride` 排除列表尚未应用，本机回环地址始终直连。
+使用代理的机器：桌面端先读 `HTTP_PROXY` 和 `HTTPS_PROXY`，也接受小写名称。任一代理变量已经设置时，保留环境配置。两个变量都没有设置时，沿用 Windows「Internet 选项」里的代理配置，HTTP 与 HTTPS 分开应用，并遵循 `ProxyOverride` 排除规则；本机回环地址始终直连。
 
 程序读取公网媒体元数据时会校验实际连接地址。明文 HTTP 播放列表支持直连或 SOCKS5，HTTPS 播放列表也支持通过 HTTP 或 HTTPS 代理建立 CONNECT 隧道。
 
@@ -89,7 +89,7 @@ B 站直播间及受支持的 Twitch、Kick 和 YouTube 页面可交接解析出
 | 文档 | 内容 |
 | --- | --- |
 | [架构](docs/development/ARCHITECTURE.zh-CN.md) | 模块边界、数据流、回放时钟契约与已知限制 |
-| [验证索引](docs/development/VERIFICATION.md) | 哪些检查覆盖了什么、哪些只能在真窗口里跑 |
+| [验证索引](docs/development/VERIFICATION.zh-CN.md) | 哪些检查覆盖了什么、哪些只能在真窗口里跑 |
 | [更新记录](CHANGELOG.md) | 每个版本新增、改进、修复了什么 |
 | [发版流程](docs/development/RELEASE.md) | 维护者：版本、标签、构建校验与发布步骤 |
 

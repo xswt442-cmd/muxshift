@@ -8,7 +8,7 @@ The model weights are **not** in this repository. Published UVR weights carry no
 confirmed redistribution license (the upstream README covers the code only, the
 weight repository has no license file, and the license question in
 `ultimatevocalremovergui` issue 2185 was never answered), so keep any model in
-the Git-ignored `testplace/models/` and pass its path explicitly.
+an untracked local directory and pass its path explicitly.
 
 ## Requirements
 
@@ -21,9 +21,9 @@ the Git-ignored `testplace/models/` and pass its path explicitly.
 
 ```
 python tools/separate/separate.py ^
-  --model testplace/models/Kim_Vocal_2.onnx ^
-  --input testplace/media/p11/sample-mixed.wav ^
-  --out-dir testplace/p11-stems
+  --model <model.onnx> ^
+  --input <mixed-recording.wav> ^
+  --out-dir <output-directory>
 ```
 
 The last line of standard output is one JSON object:
@@ -32,7 +32,7 @@ The last line of standard output is one JSON object:
 {"provider":"DmlExecutionProvider","fell_back":false,"seconds":12.0,"chunks":4,
  "decode_s":0.209,"load_s":0.842,"first_chunk_s":0.529,"steady_chunk_s":0.236,
  "inference_s":1.74,"realtime_factor":6.9,"chunk_window_s":5.92,
- "vocal":"...\\vocal.wav","non_vocal":"...\\non_vocal.wav"}
+  "vocal":"<output-directory>\\vocal.wav","non_vocal":"<output-directory>\\non_vocal.wav"}
 ```
 
 `chunk_window_s` is the chunk window, not a measured end-to-end delay: the model sees
@@ -52,39 +52,27 @@ against the recordings that were mixed together:
 
 ```
 python tools/separate/compare.py ^
-  --mix testplace/media/p11/sample-mixed-44k.wav ^
-  --vocal testplace/p11-stems/vocal.wav ^
-  --non-vocal testplace/p11-stems/non_vocal.wav ^
-  --expect-vocal testplace/media/p11/commentary-44k.wav ^
-  --expect-non-vocal testplace/media/p11/crowd-44k.wav
+  --mix <mixed-recording.wav> ^
+  --vocal <output-directory>\vocal.wav ^
+  --non-vocal <output-directory>\non_vocal.wav ^
+  --expect-vocal <expected-vocal.wav> ^
+  --expect-non-vocal <expected-non-vocal.wav>
 ```
 
-## Measured on this machine
+## Validation
 
-RTX 4060 Laptop (8 GiB), driver 621.01, Python 3.12.4, onnxruntime-directml
-1.24.4, ffmpeg 9.0.2, 44.1 kHz stereo, `Kim_Vocal_2.onnx` (66,759,214 bytes):
-
-| input | provider | chunks | first chunk | steady chunk | inference | realtime |
-| --- | --- | --- | --- | --- | --- | --- |
-| 12 s synthetic | DirectML | 4 | 0.53 s | 0.24 s | 1.74 s | 6.9x |
-| 60 s synthetic | DirectML | 15 | 0.51 s | 0.26 s | 7.72 s | 7.8x |
-| 30 s synthetic | CPU | 8 | 5.33 s | 5.75 s | 50.2 s | 0.6x |
-| 20 s real | DirectML | 6 | 0.80 s | 0.26 s | 3.49 s | 5.7x |
-
-CPU inference is slower than real time, so a live pipeline needs a GPU; DirectML
-held 6.2 GiB of the 8 GiB card while running. See
-`testplace/evidence/P11/evidence.md` for the full record.
+The harness has been exercised with synthetic 44.1 kHz stereo input and a 20 s
+recording using `Kim_Vocal_2.onnx`. Speed depends on the ONNX provider and
+hardware. The JSON timing fields measure decode, model load, chunk inference and
+the overall run; they do not measure a listener's end-to-end delay.
 
 ## Real-recording check
 
-The synthetic sample only proves the plumbing. A second check mixes two real,
-public-domain recordings: a LibriVox reading
-(`escape_benson_bn_64kb.mp3` from the LibriVox Nonfiction Collection Vol. 001,
-public domain per the item's Creative Commons public-domain dedication) and
-applause recorded by a Wikimedia Commons contributor
-(`Slow_starting_applause.ogg`, public domain). Both are kept in the ignored
-`testplace/media/p11-real/`, mixed at 0.8 applause level for 20 s, and
-separated with the same command as above.
+The synthetic sample only proves the plumbing. A second check mixed a
+public-domain LibriVox reading from Nonfiction Collection Vol. 001 with
+public-domain applause recorded by a Wikimedia Commons contributor. The two
+tracks were mixed at 0.8 applause level for 20 s and separated with the same
+command as above.
 
 | check | synthetic | real |
 | --- | --- | --- |

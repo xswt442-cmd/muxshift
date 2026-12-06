@@ -9,9 +9,9 @@
   </p>
   <p>
     <a href="https://github.com/xswt442-cmd/muxshift/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/xswt442-cmd/muxshift/actions/workflows/ci.yml/badge.svg?branch=dev"></a>
-    <a href="https://github.com/xswt442-cmd/muxshift/releases"><img alt="release" src="https://img.shields.io/badge/release-v0.0.5-5d77f5"></a>
+    <a href="https://github.com/xswt442-cmd/muxshift/releases"><img alt="release" src="https://img.shields.io/github/v/release/xswt442-cmd/muxshift?color=5d77f5"></a>
     <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-5d77f5"></a>
-    <a href="go.mod"><img alt="Go 1.27" src="https://img.shields.io/badge/go-1.27-5d77f5"></a>
+    <a href="go.mod"><img alt="Go 1.27.4" src="https://img.shields.io/badge/go-1.27.4-5d77f5"></a>
   </p>
 </div>
 
@@ -38,7 +38,7 @@
 
 ## Quick start
 
-The root module requires Go 1.27 or newer. The desktop module requires Go 1.27.3 or newer.
+The root and desktop modules both require Go 1.27.4 or newer.
 
 ```sh
 go test ./...
@@ -60,9 +60,9 @@ go run ./web -media-root <media dir> \
   -media /media/hls-vod/index.m3u8 -media /media/hls-vod/second.m3u8
 ```
 
-It prints a `http://127.0.0.1:<port>/?token=<token>` URL. The token appears once; the page trades it for an HttpOnly cookie and removes it from the address bar.
+The service prints `http://127.0.0.1:<port>/?token=<token>`. The page moves the token into memory, and API and hls.js requests send it in `X-MuxShift-Token`. Same-origin MP4 URLs carry it in the `token` query parameter. Local HLS requires Media Source Extensions. Use the printed URL to reload the page.
 
-Behind a proxy: the desktop app reads `HTTP_PROXY`/`HTTPS_PROXY` first, then the Windows Internet Settings proxy, applying the HTTP and HTTPS entries separately. The `ProxyOverride` exclusion list is not applied yet; loopback addresses are always reached directly.
+Behind a proxy: the desktop app reads `HTTP_PROXY`/`HTTPS_PROXY`, including their lowercase names. If either proxy variable is set, the environment configuration is kept. If neither is set, the app uses the Windows Internet Settings proxy, applies the HTTP and HTTPS entries separately, and follows `ProxyOverride` rules. Loopback addresses are always reached directly.
 
 Media metadata reads verify the actual connection address for public sources. Plain HTTP playlists support direct connections or SOCKS5. HTTPS playlists also support CONNECT through an HTTP or HTTPS proxy.
 
@@ -89,7 +89,7 @@ Whether a page can hand anything over is up to the page. `blob:`/MSE players, pa
 | Document | Contents |
 | --- | --- |
 | [Architecture](docs/development/ARCHITECTURE.en.md) | Module boundaries, data flow, the replay clock contract, and known limits |
-| [Verification index](docs/development/VERIFICATION.md) | What each check covers, and what only a real window can show |
+| [Verification index](docs/development/VERIFICATION.en.md) | What each check covers, and what only a real window can show |
 | [Changelog](CHANGELOG.md) | What each version added, improved, and fixed |
 | [Release process](docs/development/RELEASE.en.md) | Maintainers: version, tag, build verification, and publishing |
 

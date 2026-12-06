@@ -12,7 +12,7 @@ decide what to do with it, and `desktop/sync.go` keeps the manual control.
 ## Running
 
 ```
-python tools/align/match.py --a testplace/media/p12/ref.wav --b testplace/media/p12/shift-15.wav --max-lag 60
+python tools/align/match.py --a <reference.wav> --b <candidate.wav> --max-lag 60
 ```
 
 The last line of standard output is one JSON object:
@@ -34,22 +34,21 @@ candidate outside the window.
 ## Fixtures
 
 Both sides are mono 16 kHz WAV, built from one public-domain LibriVox reading
-(`escape_benson_bn_64kb.mp3`, LibriVox Nonfiction Collection Vol. 001, public
-domain per the item's public-domain dedication). The files live in the ignored
-`testplace/media/p12/`.
+from LibriVox Nonfiction Collection Vol. 001. Put the generated fixtures in a
+local directory that is not committed.
 
 ```
-ffmpeg -ss 0 -t 300 -i speech.mp3 -ar 16000 -ac 1 base.wav
-ffmpeg -ss 0 -t 180 -i base.wav -ar 16000 -ac 1 ref.wav
-ffmpeg -ss 15 -t 180 -i base.wav -ar 16000 -ac 1 shift-15.wav
-ffmpeg -i shift-15.wav -af atempo=1.05 -ar 16000 -ac 1 slowmo.wav
-ffmpeg -i ref.wav -af "volume=0.5,adelay=3000|3000" -ar 16000 -ac 1 gap-ref.wav
-ffmpeg -i loop-seg.wav -i loop-seg.wav -filter_complex "[0:a][1:a]concat=n=2:v=0:a=1" speech-loop.wav
+ffmpeg -ss 0 -t 300 -i <speech.mp3> -ar 16000 -ac 1 <base.wav>
+ffmpeg -ss 0 -t 180 -i <base.wav> -ar 16000 -ac 1 <reference.wav>
+ffmpeg -ss 15 -t 180 -i <base.wav> -ar 16000 -ac 1 <candidate-15.wav>
+ffmpeg -i <candidate-15.wav> -af atempo=1.05 -ar 16000 -ac 1 <candidate-rate.wav>
+ffmpeg -i <reference.wav> -af "volume=0.5,adelay=3000|3000" -ar 16000 -ac 1 <candidate-gap.wav>
+ffmpeg -i <loop-segment.wav> -i <loop-segment.wav> -filter_complex "[0:a][1:a]concat=n=2:v=0:a=1" <candidate-loop.wav>
 ```
 
-## Measured on this machine
+## Validation cases
 
-180 s pairs, one Core i7 laptop, `--max-lag 60`:
+The acceptance fixture uses 180 s pairs and `--max-lag 60`:
 
 | case | expected | estimate | peak | runner-up | confidence | decision | elapsed |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -86,10 +85,10 @@ at least `--min-sharpness` (0.25) above the median correlation of all lags, so a
 peak that is not separated from the background is refused instead of guessed.
 
 ```
-python tools/align/frame_hash.py --a testplace/media/p12/vid-d.mp4 --b testplace/media/p12/vid-e-shift15.mp4 --fps 2 --max-lag 40
+python tools/align/frame_hash.py --a <reference.mp4> --b <candidate.mp4> --fps 2 --max-lag 40
 ```
 
-Measured on synthetic 320x180 test patterns (2 fps, 75 s, `--max-lag 40`):
+Synthetic 320x180 test patterns (2 fps, 75 s, `--max-lag 40`) produced:
 
 | case | expected | estimate | correlation | background | sharpness | decision | wall time |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -102,9 +101,6 @@ The estimator finds the prepared offset exactly on the re-encoded copy, but the
 acceptance rule refuses it: the synthetic pattern keeps its layout, so almost
 every lag correlates with the whole clip and a correct peak cannot be separated
 from the background. That is the intended behaviour of the confidence rule, and
-it means this footage cannot show whether the technique works on real video.
-Downloading public-domain match footage failed: the Wikimedia copy of the 1903
-Princeton-Yale game returned HTTP 429 (Too Many Requests) twice, and the
-archive.org football items had no playable derivative file listed. The video
-path is therefore implemented but unvalidated (blocked), and nothing claims it
-works on real broadcasts.
+that footage cannot show whether the technique works on real video. The video
+path remains unvalidated on representative broadcast footage; this tool makes
+no claim that it works there.

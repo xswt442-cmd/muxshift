@@ -22,9 +22,13 @@ scripts\build-installer.ps1
 not in one of the standard install directories. The output is
 `dist\muxshift-<version>-windows-amd64-setup.exe`.
 
-The installer does not download or replace an existing copy; it writes only the
-release directory it is given. Silent installation for a check:
+The setup contains only the release directory it is given and downloads no
+files. On an upgrade it overwrites the installed program files even when their
+version is newer (`ignoreversion`). Before copying, `[InstallDelete]` removes
+the previous `extension\` and `docs\` trees, so stale files from those folders
+do not remain beside the new release. To check silent installation in an
+isolated Windows environment, run:
 
 ```powershell
-dist\muxshift-<version>-windows-amd64-setup.exe /VERYSILENT /NORESTART /DIR=C:\Temp\MuxShift-Test
+dist\muxshift-<version>-windows-amd64-setup.exe /VERYSILENT /NORESTART /DIR="<test-directory>"
 ```

@@ -15,6 +15,7 @@ It is a separate Go module (`github.com/xswt442-cmd/muxshift/desktop`), so run i
 - **Scenes**. Scenes save picture order, audio routing, layout, and picture positions. Switching scenes opens sources used by the new stage and stops those it leaves behind.
 - **Console**. Sources, Mixer, and Sync are visible together in wide windows. Drag the top edge or seams to resize them, fold the console, or hide individual panels. Below 900 DIP, the visible panels become tabs. To use one row per source, change Settings → Appearance → Console layout and select Apply.
 - **Sources**. Import a local file, a media address, or a website address while the session runs. Each row shows whether its picture is visible and whether its player is running. The eye changes picture visibility, the crosshair selects a primary picture, and the transport plays or pauses that source. Sync group members use the group transport.
+- **Browser handoff**. Diagnostics shows the pairing code for the fixed `127.0.0.1:8731` listener. A browser request with a non-empty `Origin` is accepted only from the manifest's fixed origin, and an import still needs the paired token. Five consecutive wrong pairing codes expire the current code until you issue a new one. The extension checks `/health` so a restarted window is detected and its old pairing is discarded.
 - **Shared source catalog**. An imported source belongs to its importing stage until you select Share source. Removing an unshared source from that stage deletes it. A shared source remains in the catalog when unlinked, and each stage keeps its own placement and routing.
 - **Sync**. The current reference appears above the source rows. Estimate alignment offset displays a suggestion or failure at the top of the Sync panel. A manual nudge validates the target before updating the offset.
 - **Layouts**. The corner control cycles through `Focus`, `Split`, `PiP`, `Grid`, `Hero`, and `Free`. Free gives every shown source a place to start, with saved manual positions taking precedence.
@@ -26,7 +27,14 @@ It is a separate Go module (`github.com/xswt442-cmd/muxshift/desktop`), so run i
 
 ## Scenarios
 
-`desktop/*_scenario.go` registers the scripted runs used to verify behaviour that needs a real window (playback, replay switching, buffer ownership, settings, layouts, editing, watching modes). Run one with `-scenario <name>`; most take `-dir <output directory>` for screenshots and logs. Scenarios drive the same command entry point the buttons use — they do not synthesize clicks.
+`desktop/*_scenario.go` registers the scripted runs used to verify behaviour that needs a real window (playback, replay switching, buffer ownership, settings, layouts, editing, watching modes). These files use the `scenarios` build tag, so the default and release binary omit the flags. Build and test the scenario binary from this directory:
+
+```sh
+go build -tags scenarios .
+go test -tags scenarios ./...
+```
+
+Run a scenario with `-scenario <name>`; most take `-dir <output directory>` for screenshots and logs. Scenarios call the same command entry points as the buttons.
 
 ## Limits
 

@@ -13,7 +13,8 @@ never copies cookies, request headers, or keys.
   are in **Scan details**.
 - Pressing **Send selected address** sends
   `{url: ...}` to the window's own loopback listener, `POST http://127.0.0.1:8731/import`,
-  with the window's token in `X-MuxShift-Handoff`. On supported live pages,
+  with the window's token in `X-MuxShift-Handoff`. The desktop applies that
+  request through the stage's own add command. On supported live pages,
   **Resolve and send** sends a candidate if the page's probe reaches it. If
   the probe cannot reach any candidate, the popup offers an unverified HLS
   address for you to send explicitly.
@@ -31,8 +32,11 @@ never copies cookies, request headers, or keys.
 There is no native messaging host. The window prints a six-digit pairing code
 on the Diagnostics page; typing it in the popup once exchanges it for a token
 kept in `chrome.storage.local`. A redeemed code expires immediately. Select
-**New code** in Diagnostics to issue another one. The desktop stores its token
-and code in memory, so closing its window ends the pairing.
+**New code** in Diagnostics to issue another one. Five consecutive wrong codes
+expire the current pairing code until a new one is issued. The desktop stores
+its token and code in memory, so closing its window ends the pairing. When the
+popup opens, it sends the stored token to `/health`. A new window answers with
+`paired: false`; the extension removes the stale token and asks for a new code.
 
 The extension does not capture a tab's stream. A capture produces a live
 `MediaStream` that only the browser can decode, and the desktop takes playable
@@ -45,10 +49,11 @@ addresses and files; the popup says so instead of pretending.
 - An address with credentials in it is refused by the window, and the log keeps
   only the scheme, host, and path of an imported address, because a signed
   address carries its credential in the query.
-- The listener only accepts its own `Host`, an empty `Origin` or one starting
-  with `chrome-extension://`, and a JSON body up to 8 KiB (8,192 bytes). None of that is
-  authentication against another process on this machine; the token is what
-  keeps such a process from importing anything the user did not choose.
+- The listener only accepts its own `Host`, an empty `Origin` or the pinned
+  origin `chrome-extension://agacmebmmcbkclbblmekgdkfcehehccl`, and a JSON body
+  up to 8 KiB (8,192 bytes). None of that is authentication against another
+  process on this machine; the token is what keeps such a process from importing
+  anything the user did not choose.
 - A cross-origin address is played by the window under that origin's normal
   rules. When the origin does not allow reading its segments, playback fails and
   the window reports why; the extension does not proxy around it.
@@ -58,6 +63,11 @@ addresses and files; the popup says so instead of pretending.
   read the active tab until the user opens its popup. Pairing, health checks,
   and import requests go to the fixed loopback origin. On supported sites,
   live resolution runs in the page and mirror checks omit credentials.
+- The live-page resolver runs in the page's `MAIN` world. The service worker
+  rechecks every returned address before automatic sending: it must be HTTP(S),
+  contain no user name or password, use a host other than `localhost` or a
+  numeric IP literal, and end in `.m3u8`. A result that fails these checks
+  remains an unverified candidate and is sent only after the user selects it.
 
 ## Extension ID
 
@@ -75,8 +85,9 @@ profile that already trusts the extension keeps the same identity.
    address**. On supported live pages, **Resolve and send** can send a
    reachable candidate in one step.
 
-If the window is closed or restarted, the extension reports that the window is
-not answering; a new window shows a new code, so pair again.
+If the window is closed, the extension reports that the window is not
+answering. A restarted window fails the stored-token health check, so the
+extension clears the old pairing and asks for a new code.
 
 ## Loading the extension
 

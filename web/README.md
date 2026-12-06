@@ -15,26 +15,37 @@ The service prints `http://127.0.0.1:<port>/?token=<token>` and offers:
 - `POST /api/scene` — `{"video": "<source>", "audio": "<source>", "volume": 1,
   "muted": false}`; it applies the change through `Session.SetSceneVideo` and
   `Session.SetSceneAudio` and returns the new scene.
+- `POST /api/import` — `{"url": "<http(s) address>"}`; the native bridge uses
+  the private `X-MuxShift-Bridge` token and the session add command to register
+  one more source.
 - `/media/...` — the addresses given with `-media`, read from `-media-root` and
   refused outside it.
 
-Every request needs the token. The page's bootstrap address carries it once as
-`?token=`, the server turns it into an HttpOnly `SameSite=Strict` cookie, and the
-page strips it from the address bar immediately; after that the cookie
-authorizes the page, and the `X-MuxShift-Token` header is what the native host
-uses. Changing the scene additionally requires a JSON body and an `Origin` that
-equals the request host, so a form post or a page on another origin cannot drive
-the session with the cookie the browser happens to hold. Every request must also
-name a loopback `Host`, which keeps a name that resolves to this machine from
-reaching the session. `-addr` is checked at startup and refused unless it is a
-loopback address. The media path is opened through `os.OpenRoot`, so neither
-`..` nor a symbolic link or junction inside `-media-root` can escape it. A scene
-change is applied in full or rejected in full, and a rejected volume leaves the
-previous scene in place.
+The static page at `/` is available only on the loopback listener. The page
+bootstrap carries the token once as `?token=`, then removes it from the address
+bar and keeps it in memory. `/api/session`, `/api/scene`, and `/media/*` accept
+that token as `X-MuxShift-Token` or as the bootstrap query parameter. The page
+uses the header for API and hls.js requests and appends the query parameter to
+same-origin MP4 addresses. The token lives in memory, so use the printed URL
+again after a reload.
+
+`/api/scene` also requires a JSON body and an `Origin` matching the request's
+scheme and host. `/api/import`
+instead requires `X-MuxShift-Bridge`, accepts only plain HTTP(S) addresses
+without credentials, and is the private native-host path. Every request must
+name a loopback `Host`, and `-addr` is refused at startup unless it is a
+loopback address.
+
+`/media/` serves only `.m3u8`, `.ts`, `.m4s`, and `.mp4` files. Each response
+sets an explicit `Content-Type`, `X-Content-Type-Options: nosniff`, and
+`Cache-Control: no-store`; other extensions return 404. The media path is opened
+through `os.OpenRoot`, so `..`, a symbolic link, or a junction cannot escape
+`-media-root`. A scene change is applied in full or rejected in full, and a
+rejected volume leaves the previous scene in place.
 
 Playback uses [hls.js](https://github.com/video-dev/hls.js) (Apache-2.0, light
-build 1.7.4, vendored in `vendor/`) on top of Media Source Extensions; MP4 files
-go straight into a media element. The exact source, size, and SHA-256 of the
+build 1.7.4, vendored in `vendor/`) on top of Media Source Extensions. Local HLS
+requires that browser feature. MP4 files go straight into a media element. The exact source, size, and SHA-256 of the
 vendored build are recorded in `vendor/README.md`. Browsers require a click
 before sound, so all sources start muted and the first click unmutes the source
 the session says is heard.

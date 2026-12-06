@@ -89,21 +89,30 @@ type recorded struct {
 	gone bool
 }
 
+// pendingSegmentAdd keeps a completed download from publishing ahead of an
+// earlier segment that is still active.
+type pendingSegmentAdd struct {
+	sequence int
+	done     chan struct{}
+}
+
 // Buffer is one source's rolling window.
 type Buffer struct {
 	opts Options
 
-	mu       sync.Mutex
-	segments []Segment
-	gaps     []Gap
-	bytes    int64
-	next     time.Duration
-	expected uint64
-	seen     bool
+	mu          sync.Mutex
+	segments    []Segment
+	gaps        []Gap
+	bytes       int64
+	next        time.Duration
+	expected    uint64
+	seen        bool
+	pendingAdds map[*pendingSegmentAdd]struct{}
 
 	pending         *Gap
 	pendingFailures map[int]string
 	closed          bool
+	closeDone       chan struct{}
 	dirOwned        bool
 	// recordingsOwned says this buffer created RecordingsDir, so only then does
 	// Close remove it. A shared recordings directory belongs to the session.
@@ -172,6 +181,7 @@ func New(opts Options) (*Buffer, error) {
 	}
 	return &Buffer{
 		opts:            opts,
+		closeDone:       make(chan struct{}),
 		dirOwned:        owned,
 		recordingsOwned: recordingsOwned,
 		instance:        newInstanceID(),
@@ -222,6 +232,7 @@ func (b *Buffer) Close() error {
 		return nil
 	}
 	b.closed = true
+	close(b.closeDone)
 	var first error
 	// Recordings are immutable and never overwritten. Each one is removed by
 	// name, and a leased one is kept: its lease removes it on release.

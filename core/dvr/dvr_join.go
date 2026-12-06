@@ -14,13 +14,14 @@ import (
 // lock before streaming starts. segmentPins keeps every source file alive until
 // the plan is published or abandoned.
 type recordingPlan struct {
-	id        string
-	path      string
-	temp      string
-	segments  []Segment
-	need      int64
-	written   int64
-	recording Recording
+	id          string
+	path        string
+	temp        string
+	tempCreated bool
+	segments    []Segment
+	need        int64
+	written     int64
+	recording   Recording
 }
 
 // Join writes the continuous range that holds from into a new transport stream
@@ -158,6 +159,7 @@ func (b *Buffer) writeRecording(plan *recordingPlan) error {
 	if err != nil {
 		return fmt.Errorf("%w: create %s: %v", ErrNoSpace, name, err)
 	}
+	plan.tempCreated = true
 	first := true
 	for _, segment := range plan.segments {
 		in, err := os.Open(segment.Path)
@@ -262,9 +264,14 @@ func (b *Buffer) publishRecording(plan *recordingPlan, keepLease bool) (Recordin
 // abandonRecording removes an unpublished temporary file and releases the pins
 // and budget held by the plan.
 func (b *Buffer) abandonRecording(plan *recordingPlan) {
-	err := os.Remove(plan.temp)
+	var err error
+	if plan.tempCreated {
+		err = os.Remove(plan.temp)
+	}
 	b.mu.Lock()
-	b.noteTemporaryRemovalLocked(plan.temp, err)
+	if plan.tempCreated {
+		b.noteTemporaryRemovalLocked(plan.temp, err)
+	}
 	b.releaseRecordingReservationLocked(plan)
 	b.unpinRecordingLocked(plan)
 	b.cleanupClosedLocked()

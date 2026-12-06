@@ -275,7 +275,7 @@ func (s *Session) releaseLock() error {
 
 // clearDirContents removes everything inside dir and leaves dir itself. A
 // missing dir is already clear.
-func clearDirContents(dir string) error {
+func clearDirContents(dir string) (err error) {
 	info, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -289,26 +289,38 @@ func clearDirContents(dir string) error {
 	if !info.IsDir() {
 		return fmt.Errorf("content path %q is not a directory", dir)
 	}
-	entries, err := os.ReadDir(dir)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if closeErr := root.Close(); err == nil && closeErr != nil {
+			err = closeErr
+		}
+	}()
+	current, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	currentInfo, err := current.Stat()
+	if err != nil {
+		_ = current.Close()
+		return err
+	}
+	if !os.SameFile(info, currentInfo) {
+		_ = current.Close()
+		return fmt.Errorf("content directory %q was replaced while it was being opened", dir)
+	}
+	entries, readErr := current.ReadDir(-1)
+	closeErr := current.Close()
+	if readErr != nil {
+		return readErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
 	for _, entry := range entries {
-		path := filepath.Join(dir, entry.Name())
-		info, err := os.Lstat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return fmt.Errorf("%s: %v", entry.Name(), err)
-		}
-		if info.Mode()&os.ModeSymlink != 0 || isLink(path) {
-			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("%s: %v", entry.Name(), err)
-			}
-			continue
-		}
-		if err := os.RemoveAll(path); err != nil {
+		if err := root.RemoveAll(entry.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("%s: %v", entry.Name(), err)
 		}
 	}

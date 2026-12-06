@@ -86,6 +86,11 @@ func (b *Buffer) Add(ctx context.Context, client *http.Client, segment hls.Segme
 	if duplicate {
 		return Segment{}, duplicateSegmentError(segment.Sequence)
 	}
+	pending, err := b.beginSegmentAdd(segment.Sequence)
+	if err != nil {
+		return Segment{}, err
+	}
+	defer b.finishSegmentAdd(pending)
 	if err := checkSegmentURI(segment.URI); err != nil {
 		b.noteGap(segment, err)
 		return Segment{}, redactedAddError(segment.Sequence, err)
@@ -120,13 +125,12 @@ func (b *Buffer) Add(ctx context.Context, client *http.Client, segment hls.Segme
 	if err := out.Close(); err != nil {
 		return b.failSegmentTemp(segment, temp, err)
 	}
-
-	b.mu.Lock()
-	if b.closed {
-		b.mu.Unlock()
+	if err := b.lockForSegmentPublication(ctx, segment.Sequence); err != nil {
+		b.noteGap(segment, err)
 		b.discardSegmentTemp(temp)
-		return Segment{}, fmt.Errorf("add segment %d: %w", segment.Sequence, core.ErrClosed)
+		return Segment{}, redactedAddError(segment.Sequence, err)
 	}
+
 	if b.storedSequenceLocked(segment.Sequence) {
 		b.mu.Unlock()
 		b.discardSegmentTemp(temp)
@@ -186,6 +190,67 @@ func (b *Buffer) Add(ctx context.Context, client *http.Client, segment hls.Segme
 	b.activeTemps--
 	b.mu.Unlock()
 	return stored, nil
+}
+
+// beginSegmentAdd records that a download is active so a later sequence cannot
+// publish before it. finishSegmentAdd releases the order slot.
+func (b *Buffer) beginSegmentAdd(sequence int) (*pendingSegmentAdd, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return nil, fmt.Errorf("add segment %d: %w", sequence, core.ErrClosed)
+	}
+	if b.storedSequenceLocked(sequence) {
+		return nil, duplicateSegmentError(sequence)
+	}
+	pending := &pendingSegmentAdd{sequence: sequence, done: make(chan struct{})}
+	if b.pendingAdds == nil {
+		b.pendingAdds = make(map[*pendingSegmentAdd]struct{})
+	}
+	b.pendingAdds[pending] = struct{}{}
+	return pending, nil
+}
+
+// finishSegmentAdd wakes any later download that was waiting for this sequence.
+func (b *Buffer) finishSegmentAdd(pending *pendingSegmentAdd) {
+	b.mu.Lock()
+	delete(b.pendingAdds, pending)
+	close(pending.done)
+	b.mu.Unlock()
+}
+
+// lockForSegmentPublication returns with the buffer locked once no earlier
+// active segment remains. A failed call returns without the lock held.
+func (b *Buffer) lockForSegmentPublication(ctx context.Context, sequence int) error {
+	for {
+		b.mu.Lock()
+		if b.closed {
+			b.mu.Unlock()
+			return core.ErrClosed
+		}
+		var earlier <-chan struct{}
+		for pending := range b.pendingAdds {
+			if pending.sequence < sequence {
+				earlier = pending.done
+				break
+			}
+		}
+		if earlier == nil {
+			if err := ctx.Err(); err != nil {
+				b.mu.Unlock()
+				return err
+			}
+			return nil
+		}
+		b.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for earlier segment: %w", ctx.Err())
+		case <-b.closeDone:
+			return core.ErrClosed
+		case <-earlier:
+		}
+	}
 }
 
 // beginSegmentTemp reserves a unique temporary name and tells Close that a file

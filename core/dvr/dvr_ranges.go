@@ -137,7 +137,11 @@ func (b *Buffer) incomingGapLocked(segment hls.Segment) (*Gap, error) {
 	}
 	gap := &Gap{Start: b.next, End: b.next, Reason: strings.Join(reasons, "; ")}
 	if last := b.last(); last != nil && last.HasProgramDateTime && segment.HasProgramDateTime {
-		if length, ok := subTime(segment.ProgramDateTime.Sub(last.ProgramDateTime), last.Duration); ok && (length > 0 || length == 0 && len(earlier) == 0) {
+		difference, ok := subDateTime(segment.ProgramDateTime, last.ProgramDateTime)
+		if !ok {
+			return nil, core.ErrTimeRange
+		}
+		if length, ok := subTime(difference, last.Duration); ok && (length > 0 || length == 0 && len(earlier) == 0) {
 			end, ok := addTime(b.next, length)
 			if !ok {
 				return nil, core.ErrTimeRange

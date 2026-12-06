@@ -1,6 +1,7 @@
 package dvr
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -198,16 +199,30 @@ func (b *Buffer) removeOwnedDirsLocked() error {
 	}
 	var first error
 	if b.dirOwned {
-		if err := os.RemoveAll(b.opts.Dir); err != nil {
+		if err := removeOwnedDir(b.opts.Dir); err != nil {
 			first = fmt.Errorf("remove the buffer directory: %w", err)
 		}
 	}
 	if b.recordingsOwned {
-		if err := os.RemoveAll(b.opts.RecordingsDir); err != nil && first == nil {
+		if err := removeOwnedDir(b.opts.RecordingsDir); err != nil && first == nil {
 			first = fmt.Errorf("remove the recordings directory: %w", err)
 		}
 	}
 	return first
+}
+
+// removeOwnedDir removes an owned directory only when it is empty. A directory
+// that acquired files from another buffer remains available to that buffer.
+func removeOwnedDir(path string) error {
+	if err := os.Remove(path); err == nil || errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else {
+		entries, readErr := os.ReadDir(path)
+		if readErr == nil && len(entries) > 0 {
+			return nil
+		}
+		return err
+	}
 }
 
 // recordingAtLocked finds a recording by the file it published. The caller holds

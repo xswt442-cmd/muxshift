@@ -252,8 +252,8 @@ func TestAddGapAfterFirstSegmentFailureIsNotDiscarded(t *testing.T) {
 	if _, err := buffer.Add(context.Background(), server.Client(), later); err != nil {
 		t.Fatalf("add the later segment: %v", err)
 	}
-	if gaps := buffer.Gaps(); len(gaps) != 1 {
-		t.Fatalf("gaps after a failed first segment = %v, want the failure retained", gaps)
+	if gaps := buffer.Gaps(); len(gaps) != 1 || gaps[0].Start != 0 || gaps[0].End != 0 || !strings.Contains(gaps[0].Reason, "segment 0") {
+		t.Fatalf("gaps after a failed first segment = %v, want the sequence 0 failure at the initial clock", gaps)
 	}
 }
 
@@ -539,6 +539,30 @@ func TestAddRejectsUnrepresentableEndBeforePublication(t *testing.T) {
 	last, err := buffer.Add(ctx, server.Client(), segment)
 	if err != nil || last.Start != first.End || last.End != time.Duration(math.MaxInt64) {
 		t.Fatalf("valid retry = %+v, %v", last, err)
+	}
+}
+
+func TestAddRejectsUnrepresentableProgramDateGap(t *testing.T) {
+	server := vodServer(t)
+	buffer, err := New(Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = buffer.Close() })
+	segment := readPlaylist(t, server.URL+"/vod/index.m3u8").Segments[0]
+	segment.Sequence = 10
+	segment.HasProgramDateTime = true
+	segment.ProgramDateTime = time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := buffer.Add(context.Background(), server.Client(), segment); err != nil {
+		t.Fatal(err)
+	}
+	segment.Sequence = 12
+	segment.ProgramDateTime = time.Date(500, time.January, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := buffer.Add(context.Background(), server.Client(), segment); !errors.Is(err, core.ErrTimeRange) {
+		t.Fatalf("unrepresentable program-date gap returned %v, want ErrTimeRange", err)
+	}
+	if got := buffer.Segments(); len(got) != 1 || got[0].Sequence != 10 {
+		t.Fatalf("segments after rejecting gap = %+v, want only sequence 10", got)
 	}
 }
 

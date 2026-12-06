@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,18 +20,26 @@ import (
 )
 
 func TestConcurrentAddSameSequencePublishesOnce(t *testing.T) {
-	body := make([]byte, 32*tsPacket)
-	for offset := 0; offset < len(body); offset += tsPacket {
-		body[offset] = syncByte
+	firstBody := make([]byte, 32*tsPacket)
+	secondBody := make([]byte, 32*tsPacket)
+	for offset := 0; offset < len(firstBody); offset += tsPacket {
+		firstBody[offset] = syncByte
+		secondBody[offset] = syncByte
 	}
+	firstBody[1] = 0x11
+	secondBody[1] = 0x22
 	arrived := make(chan struct{}, 2)
-	release := make(chan struct{})
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests.Add(1)
+	firstRelease := make(chan struct{})
+	secondRelease := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		arrived <- struct{}{}
-		<-release
-		_, _ = w.Write(body)
+		if strings.HasSuffix(r.URL.Path, "/first.ts") {
+			<-firstRelease
+			_, _ = w.Write(firstBody)
+			return
+		}
+		<-secondRelease
+		_, _ = w.Write(secondBody)
 	}))
 	t.Cleanup(server.Close)
 
@@ -44,7 +52,6 @@ func TestConcurrentAddSameSequencePublishesOnce(t *testing.T) {
 	segment := hls.Segment{
 		Sequence: 7,
 		Duration: 2 * time.Second,
-		URI:      server.URL + "/segment.ts",
 	}
 
 	type result struct {
@@ -53,10 +60,12 @@ func TestConcurrentAddSameSequencePublishesOnce(t *testing.T) {
 	}
 	results := make(chan result, 2)
 	start := make(chan struct{})
-	for range 2 {
+	for _, path := range []string{"first.ts", "second.ts"} {
+		segment.URI = server.URL + "/" + path
+		requestSegment := segment
 		go func() {
 			<-start
-			stored, err := buffer.Add(context.Background(), server.Client(), segment)
+			stored, err := buffer.Add(context.Background(), server.Client(), requestSegment)
 			results <- result{stored: stored, err: err}
 		}()
 	}
@@ -68,33 +77,23 @@ func TestConcurrentAddSameSequencePublishesOnce(t *testing.T) {
 			t.Fatal("both concurrent adds did not reach the origin")
 		}
 	}
-	close(release)
+	close(firstRelease)
+	firstResult := <-results
+	if firstResult.err != nil {
+		t.Fatalf("first add = %v", firstResult.err)
+	}
+	close(secondRelease)
+	secondResult := <-results
+	if !errors.Is(secondResult.err, core.ErrInvalid) {
+		t.Fatalf("second add = %v, want duplicate refusal", secondResult.err)
+	}
 
-	var succeeded int
-	var duplicateRefused int
-	for range 2 {
-		got := <-results
-		switch {
-		case got.err == nil:
-			succeeded++
-		case errors.Is(got.err, core.ErrInvalid):
-			duplicateRefused++
-		default:
-			t.Fatalf("concurrent add = %v", got.err)
-		}
-	}
-	if requests.Load() != 2 {
-		t.Fatalf("origin requests = %d, want 2", requests.Load())
-	}
-	if succeeded != 1 || duplicateRefused != 1 {
-		t.Fatalf("outcomes = %d success, %d duplicate, want one of each", succeeded, duplicateRefused)
-	}
 	segments := buffer.Segments()
 	if len(segments) != 1 {
 		t.Fatalf("stored segments = %d, want 1", len(segments))
 	}
-	if got := readFile(t, segments[0].Path); !bytes.Equal(got, body) {
-		t.Fatalf("published segment has %d bytes, want %d", len(got), len(body))
+	if got := readFile(t, segments[0].Path); !bytes.Equal(got, firstBody) {
+		t.Fatalf("duplicate request overwrote published bytes: got marker 0x%02x, want 0x%02x", got[1], firstBody[1])
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -104,6 +103,56 @@ func TestConcurrentAddSameSequencePublishesOnce(t *testing.T) {
 		if strings.HasSuffix(entry.Name(), ".part") {
 			t.Fatalf("concurrent duplicate left %q behind", entry.Name())
 		}
+	}
+}
+
+func TestConcurrentAddsPublishInSequenceOrder(t *testing.T) {
+	body := make([]byte, tsPacket)
+	body[0] = syncByte
+	firstStarted := make(chan struct{})
+	secondFinished := make(chan struct{})
+	finishFirst := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/1.ts") {
+			close(firstStarted)
+			<-finishFirst
+		}
+		_, _ = w.Write(body)
+		if strings.HasSuffix(r.URL.Path, "/2.ts") {
+			close(secondFinished)
+		}
+	}))
+	t.Cleanup(server.Close)
+	buffer, err := New(Options{Dir: filepath.Join(t.TempDir(), "buffer")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = buffer.Close() })
+	segment := func(sequence int) hls.Segment {
+		return hls.Segment{Sequence: sequence, Duration: time.Second, URI: server.URL + "/" + fmt.Sprint(sequence) + ".ts"}
+	}
+	results := make(chan error, 2)
+	go func() { _, err := buffer.Add(context.Background(), server.Client(), segment(1)); results <- err }()
+	<-firstStarted
+	go func() { _, err := buffer.Add(context.Background(), server.Client(), segment(2)); results <- err }()
+	// Wait until the second response is complete while sequence 1 remains active.
+	select {
+	case <-secondFinished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the later segment did not finish downloading")
+	}
+	if got := buffer.Segments(); len(got) != 0 {
+		t.Fatalf("published before sequence 1 completed: %+v", got)
+	}
+	close(finishFirst)
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatalf("concurrent add: %v", err)
+		}
+	}
+	got := buffer.Segments()
+	if len(got) != 2 || got[0].Sequence != 1 || got[1].Sequence != 2 || got[0].End != got[1].Start {
+		t.Fatalf("stored segments = %+v, want ordered contiguous sequences 1, 2", got)
 	}
 }
 
@@ -213,6 +262,31 @@ func TestConcurrentRecordingBudgetReservation(t *testing.T) {
 	}
 	if err := succeeded.recording.Valid(); err != nil {
 		t.Fatalf("published recording is not valid: %v", err)
+	}
+}
+
+func TestRecordingBudgetIncludesInFlightReservation(t *testing.T) {
+	buffer, err := New(Options{Dir: filepath.Join(t.TempDir(), "buffer")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = buffer.Close() })
+	addFixture(t, buffer)
+	var budget int64
+	for _, segment := range buffer.Segments() {
+		budget += segment.Bytes
+	}
+	buffer.opts.RecordingBytes = budget
+	first, err := buffer.prepareRecording(0)
+	if err != nil {
+		t.Fatalf("reserve first cut: %v", err)
+	}
+	if _, err := buffer.prepareRecording(0); !errors.Is(err, ErrNoSpace) {
+		t.Fatalf("second cut beside an in-flight reservation = %v, want ErrNoSpace", err)
+	}
+	buffer.abandonRecording(first)
+	if got := buffer.recordingReserved; got != 0 {
+		t.Fatalf("reserved bytes after abandoning first cut = %d, want 0", got)
 	}
 }
 

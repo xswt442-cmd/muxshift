@@ -478,6 +478,46 @@ func TestAClosedBufferHandsOutNoNewLease(t *testing.T) {
 	}
 }
 
+func TestClosingBufferKeepsAnotherBuffersSharedRecording(t *testing.T) {
+	shared := filepath.Join(t.TempDir(), "recordings")
+	first, err := New(Options{Dir: shared})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addFixture(t, first)
+	firstRecording, lease, err := first.RecordAndLease(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := New(Options{Dir: filepath.Join(t.TempDir(), "second"), RecordingsDir: shared})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addFixture(t, second)
+	secondRecording, err := second.Record(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(firstRecording.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("released first recording remains: %v", err)
+	}
+	if _, err := os.Stat(secondRecording.Path); err != nil {
+		t.Fatalf("first buffer removed the other buffer's recording: %v", err)
+	}
+	if err := secondRecording.Valid(); err != nil {
+		t.Fatalf("other buffer's recording is invalid: %v", err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestABudgetLoopDoesNotRetryAFileTheSystemWillNotDelete(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("only Windows refuses to delete a file another handle has open")

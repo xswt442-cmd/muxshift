@@ -350,6 +350,19 @@ func subTime(one, two time.Duration) (time.Duration, bool) {
 	return one - two, true
 }
 
+// subDateTime distinguishes an unrepresentable time.Time difference from the
+// saturated duration returned by Time.Sub.
+func subDateTime(one, two time.Time) (time.Duration, bool) {
+	difference := one.Sub(two)
+	if difference == time.Duration(math.MaxInt64) && one.After(two.Add(time.Duration(math.MaxInt64))) {
+		return 0, false
+	}
+	if difference == time.Duration(math.MinInt64) && one.Before(two.Add(time.Duration(math.MinInt64))) {
+		return 0, false
+	}
+	return difference, true
+}
+
 // sourceIdentity is everything a decision leaned on, in a comparable shape.
 // Matches recomputes it from the offered state and compares the whole record:
 // comparing only the projected position would accept a re-measured anchor, a

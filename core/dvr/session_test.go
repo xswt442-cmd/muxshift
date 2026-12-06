@@ -421,6 +421,31 @@ func TestSweepDoesNotFollowALink(t *testing.T) {
 	}
 }
 
+func TestClearDirContentsDoesNotFollowEntryLinks(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.Mkdir(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(outside, "keep")
+	if err := os.WriteFile(marker, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	link := filepath.Join(dir, "linked")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("cannot create a directory symlink: %v", err)
+	}
+	if err := clearDirContents(dir); err != nil {
+		t.Fatalf("clear content directory: %v", err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("linked target was changed: %v", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("content directory entries = %v, %v; want empty", entries, err)
+	}
+}
+
 // A state this version does not know is not a reason to delete anything: a
 // newer build may have left the directory in the middle of something.
 func TestSweepKeepsAMarkerWithAnUnknownState(t *testing.T) {

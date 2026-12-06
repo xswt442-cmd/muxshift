@@ -65,7 +65,7 @@ func ValidateAddress(raw string) error {
 func NormalizeHTTPIdentity(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
-		return "", fmt.Errorf("this address cannot be read: %v", err)
+		return "", fmt.Errorf("%w: this address cannot be read", core.ErrInvalid)
 	}
 	scheme := strings.ToLower(u.Scheme)
 	switch scheme {
@@ -79,10 +79,10 @@ func NormalizeHTTPIdentity(raw string) (string, error) {
 	if u.RawQuery != "" || u.ForceQuery {
 		return "", fmt.Errorf("this address has a query string, which may carry a signature; it is not written to the settings file")
 	}
-	if u.Fragment != "" {
+	if strings.Contains(raw, "#") {
 		return "", fmt.Errorf("this address has a fragment, so it is not written to the settings file")
 	}
-	if u.Host == "" {
+	if u.Hostname() == "" {
 		return "", fmt.Errorf("this address has no host")
 	}
 	host := strings.ToLower(u.Host)
@@ -115,7 +115,7 @@ func PersistentURI(raw string) (uri string, omitted bool) {
 	}
 	switch strings.ToLower(parsed.Scheme) {
 	case "http", "https":
-		if parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.Contains(raw, "#") {
+		if parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || strings.Contains(raw, "#") {
 			return "", true
 		}
 	default:

@@ -91,7 +91,9 @@ func TestNormalizeHTTPIdentityRejectsTemporaryOrInvalidAddresses(t *testing.T) {
 		"https://example.test/live?token=fixture",
 		"https://example.test/live?",
 		"https://example.test/live#fragment",
+		"https://example.test/live#",
 		"https:///live",
+		"https://:443/live",
 		"https://example.test/%zz",
 		"https://example.test/" + strings.Repeat("a", maxIdentityLength),
 	} {

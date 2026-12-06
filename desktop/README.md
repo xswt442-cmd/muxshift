@@ -34,7 +34,7 @@ go build -tags scenarios .
 go test -tags scenarios ./...
 ```
 
-Run a scenario with `-scenario <name>`; most take `-dir <output directory>` for screenshots and logs. Scenarios call the same command entry points as the buttons.
+Run a scenario with `-scenario <name> -dir <output-directory>`. The directory is required and holds the scenario's screenshots and logs. Scenarios call the same command entry points as the buttons.
 
 ## Limits
 
@@ -42,4 +42,5 @@ Run a scenario with `-scenario <name>`; most take `-dir <output directory>` for 
 - A picture is composed onto the stage; this build has no crop or mask, and no per-picture opacity.
 - A replay stage can seek inside its recording; entering replay from a live stage is not offered.
 - Live playback starts at the live edge. A bounded HLS buffer can produce a recording for separate playback.
+- The audio comparison decodes local media files. For HLS sources, a playlist with PDT can still provide a timing suggestion.
 - No capture, no mixing, no automatic cross-source synchronization.

@@ -38,8 +38,9 @@ The last line of standard output is one JSON object:
 `chunk_window_s` is the chunk window, not a measured end-to-end delay: the model sees
 5.92 s of audio per call. What a listener would actually wait for also includes
 overlap-add scheduling, encoding, buffering and player startup, and none of that
-is measured here. `--overlap` (default 0.25) trades overlap for step size; it
-does not change the window length.
+is measured here. `--overlap` (default 0.25) changes the step between windows.
+An overlap shorter than one hop uses unwindowed chunks. The step is at least
+one eighth of the chunk length.
 
 The two stems are derived from one recording, not two independent live sources.
 Feeding them back as separate sources is a way to hear the result today; a real
@@ -59,20 +60,19 @@ python tools/separate/compare.py ^
   --expect-non-vocal <expected-non-vocal.wav>
 ```
 
-## Validation
+## Verification
 
-The harness has been exercised with synthetic 44.1 kHz stereo input and a 20 s
-recording using `Kim_Vocal_2.onnx`. Speed depends on the ONNX provider and
-hardware. The JSON timing fields measure decode, model load, chunk inference and
-the overall run; they do not measure a listener's end-to-end delay.
+Run `python -m unittest discover -s tools/separate` to check chunking and WAV
+comparison without model weights. The JSON timing fields measure decode, model
+load, chunk inference and the overall run. Speed depends on the ONNX provider
+and hardware.
 
-## Real-recording check
+## Example measurements
 
-The synthetic sample only proves the plumbing. A second check mixed a
-public-domain LibriVox reading from Nonfiction Collection Vol. 001 with
-public-domain applause recorded by a Wikimedia Commons contributor. The two
-tracks were mixed at 0.8 applause level for 20 s and separated with the same
-command as above.
+The table records a run of `Kim_Vocal_2.onnx` on a synthetic 44.1 kHz stereo
+sample and on a 20 s mixture. The mixture used a public-domain LibriVox reading
+from Nonfiction Collection Vol. 001 and public-domain applause recorded by a
+Wikimedia Commons contributor, with the applause scaled to 0.8.
 
 | check | synthetic | real |
 | --- | --- | --- |

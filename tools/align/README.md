@@ -46,9 +46,11 @@ ffmpeg -i <reference.wav> -af "volume=0.5,adelay=3000|3000" -ar 16000 -ac 1 <can
 ffmpeg -i <loop-segment.wav> -i <loop-segment.wav> -filter_complex "[0:a][1:a]concat=n=2:v=0:a=1" <candidate-loop.wav>
 ```
 
-## Validation cases
+## Example measurements
 
-The acceptance fixture uses 180 s pairs and `--max-lag 60`:
+These measurements come from one run with 180 s pairs and `--max-lag 60`.
+Elapsed times depend on the machine. Run `python -m unittest discover -s tools/align`
+to check the estimator on the repository's repeatable fixtures.
 
 | case | expected | estimate | peak | runner-up | confidence | decision | elapsed |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -61,10 +63,9 @@ The acceptance fixture uses 180 s pairs and `--max-lag 60`:
 | repeated segment | ambiguous | -60.0 (edge) | 0.564 | 0.543 | 0.037 | refused: ambiguous peak | 0.099 s |
 | same speech at 1.05x speed | none | -49.04 | 0.075 | 0.075 | 0.010 | refused: no shared content | 0.079 s |
 
-The estimate resolution is the 10 ms envelope hop, and every accepted case lands
-exactly on the prepared offset. Refusals are the interesting half: a different
-recording, a looped segment and a rate change all stay below the thresholds
-instead of producing a confident wrong answer.
+The estimate resolution is the 10 ms envelope hop. In this run, each accepted
+case landed on its prepared offset. The estimator refused the unrelated
+recording, the looped segment and the rate change.
 
 ## Limits
 

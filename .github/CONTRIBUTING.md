@@ -18,7 +18,7 @@ Start the subject with a Conventional Commit type: `feat:`, `fix:`, `docs:`, `te
 
 ## Verification
 
-Run `go test ./...` at the repository root and again inside `desktop/`. Desktop checks also cover the default build and the `scenarios` build tag. `docs/development/VERIFICATION.en.md` records what each check covers. Run client-specific checks only after the corresponding clients and scripts exist, and state which checks were not run.
+Run `go test ./...` at the repository root and again inside `desktop/`. In `desktop/`, run `go build .`, `go build -tags scenarios .`, and `go test -tags scenarios ./...`. See the [verification index](../docs/development/VERIFICATION.en.md) for client-specific checks and coverage. State which checks were not run.
 
 ## Version history
 

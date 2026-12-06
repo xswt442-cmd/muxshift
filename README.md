@@ -60,7 +60,7 @@ go run ./web -media-root <媒体目录> \
   -media /media/hls-vod/index.m3u8 -media /media/hls-vod/second.m3u8
 ```
 
-启动后会打印 `http://127.0.0.1:<端口>/?token=<令牌>`。页面把令牌转入内存，API 和 hls.js 请求通过 `X-MuxShift-Token` 发送令牌。同源 MP4 地址使用 `token` 查询参数。本地 HLS 需要浏览器支持 Media Source Extensions。重新加载页面时，请使用启动时打印的地址。
+启动后会打印 `http://127.0.0.1:<端口>/?token=<令牌>`。页面从地址栏移除令牌，并在同一标签页内保留令牌供刷新使用。API 和 hls.js 请求通过 `X-MuxShift-Token` 发送令牌，同源 MP4 地址使用 `token` 查询参数。本地 HLS 需要浏览器支持 Media Source Extensions。服务重启后，请打开新打印的地址。
 
 使用代理的机器：桌面端先读 `HTTP_PROXY` 和 `HTTPS_PROXY`，也接受小写名称。任一代理变量已经设置时，保留环境配置。两个变量都没有设置时，沿用 Windows「Internet 选项」里的代理配置，HTTP 与 HTTPS 分开应用，并遵循 `ProxyOverride` 排除规则；本机回环地址始终直连。
 
@@ -76,7 +76,7 @@ go run ./web -media-root <媒体目录> \
 
 在「设置 → 关于 → 浏览器扩展」选择「打开目录」，也可以直接打开安装目录下的 `extension` 文件夹。在 `edge://extensions` 或 `chrome://extensions` 启用开发者模式，然后加载未打包的扩展。将诊断页的一次性配对码粘贴到扩展弹窗即可配对，无需 Native Host。关闭桌面窗口后配对失效，下次需使用新的配对码。
 
-候选地址可用键盘选择并发送，也可展开行尾的小三角复制完整链接。支持的直播页提供「解析并发送」，换页或重载后需重新打开弹窗扫描。桌面接收请求后，在「舞台 → 来源」查看播放状态。
+候选地址可用键盘选择并发送，也可展开行尾的小三角复制完整链接。在受支持的直播页可以查找直播地址，确认后再发送。换页或刷新后需重新打开弹窗扫描。桌面端接收请求后，在「舞台 → 来源」查看播放状态。
 
 B 站直播间及受支持的 Twitch、Kick 和 YouTube 页面可交接解析出的 HTTP(S) 地址，其中可能带有签名。跨源不透明响应只能说明线路有响应，桌面端仍会读取播放列表确认能否打开。
 

@@ -287,7 +287,7 @@ device switching, and the UI must not offer them.
 
 ### What a comparison found
 
-A probe compares two windows of audio and offers an offset. The inspector shows
+A probe compares two windows of audio from local files and offers an offset. The inspector shows
 that offer as an account, not as a number:
 
 - **What was compared**: both sources, the track of each that was decoded, both
@@ -369,9 +369,10 @@ Two details follow from that contract. Whether a source has a position is carrie
 process serves the static page, exposes one Core session as JSON, and serves
 test media under `/media/`. It binds a loopback address only and prints a
 bootstrap address carrying the page token at startup. The page strips the token
-from the address bar and sends it as `X-MuxShift-Token`. The native host uses a
-separate `X-MuxShift-Bridge` header for `/api/import`. `/api/session`,
-`/api/scene` and `/media/` require the page token. Cookies are not credentials.
+from the address bar, stores it in same-origin `sessionStorage` for reloads, and
+sends it as `X-MuxShift-Token`. The legacy native host uses a separate
+`X-MuxShift-Bridge` header for `/api/import`. `/api/session`, `/api/scene` and
+`/media/` require the page token. Cookies are not credentials.
 
 A page mutation must send JSON and an `Origin` matching the request's scheme
 and host. The legacy Native Host lives in `extension/host/`, requires a separate
@@ -398,7 +399,7 @@ The difference from the desktop is stated rather than assumed: the web client do
 
 `extension/` is a Manifest V3 extension whose permissions are `activeTab`, `scripting`, and `storage`, with a `host_permissions` entry for `http://127.0.0.1:8731/*` only, so it cannot read any page until the user clicks it. After a click the background script runs one read-only scan in the active tab: it collects `src` and `currentSrc` from `video`, `audio`, and `source` elements plus media-looking resource entries. For `blob:` addresses, the extension explains that the page holds the media segments. It rejects `mediasource:` and other non-HTTP(S) schemes, as well as addresses carrying credentials.
 
-The popup shows candidate addresses with keyboard selection and an expandable full link on each row. A supported live page offers “Resolve and send” for the scanned page. If the page's probe cannot reach any mirror, the popup offers an unverified candidate for manual handoff. Navigation invalidates older candidates and pending responses.
+The popup shows candidate addresses with keyboard selection and an expandable full link on each row. On a supported live page, the popup can find a playlist address and offer it for manual handoff. Navigation invalidates older candidates and pending responses.
 
 The popup exchanges the six-digit Diagnostics code for a token at POST /pair
 and stores it in `chrome.storage.local`. Redemption expires the code. Five
@@ -406,7 +407,7 @@ consecutive failures against the current code also expire it, so the user must
 generate a new code in Diagnostics. The desktop stores its token only in process
 memory, so closing the window ends the pairing.
 
-The extension posts `{url}` to `http://127.0.0.1:8731/import` with the
+The extension posts `{url, requestId}` to `http://127.0.0.1:8731/import` with the
 `X-MuxShift-Handoff` token. The listener requires its exact `Host`. A browser
 origin must equal the pinned
 `chrome-extension://agacmebmmcbkclbblmekgdkfcehehccl` origin, and both CORS
@@ -414,11 +415,12 @@ preflight and response headers allow only that origin. JSON bodies are limited
 to 8 KiB. `/health` receives the same token and reports `paired`, which lets the
 extension detect a restarted desktop and discard the stale pairing. Import logs
 keep only the scheme, host and path because signed query parameters can carry
-credentials.
+credentials. Retrying an unconfirmed import with the same request ID reuses the
+desktop's result for up to two minutes.
 
 The popup distinguishes scanning, pairing, sending, and desktop acceptance. Acceptance means the desktop has queued the import. Later playback or decoding failures appear in Stage → Sources.
 
-The extension checks that resolved and selected addresses use HTTP(S), name a host, and contain no credentials. Pairing, health checks, and delivery use the fixed loopback origin. A supported site resolver runs in the page and mirror probes omit credentials. The desktop uses the same source import command as Stage → Sources.
+The extension checks that resolved and selected addresses use HTTP(S), name a host, and contain no credentials. Pairing, health checks, and delivery use the fixed loopback origin. A supported site resolver runs in the page. The popup presents its result without probing the candidate host. The desktop uses the same source import command as Stage → Sources.
 
 A release ships the loopback extension in an `extension` folder beside `muxshift.exe`. Settings → About shows that folder and opens it in the file manager. The user loads the unpacked extension and pairs it with the desktop. The legacy native-messaging host for Web imports lives in `extension/host/` and requires a separate build and browser registration.
 

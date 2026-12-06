@@ -60,7 +60,7 @@ go run ./web -media-root <media dir> \
   -media /media/hls-vod/index.m3u8 -media /media/hls-vod/second.m3u8
 ```
 
-The service prints `http://127.0.0.1:<port>/?token=<token>`. The page moves the token into memory, and API and hls.js requests send it in `X-MuxShift-Token`. Same-origin MP4 URLs carry it in the `token` query parameter. Local HLS requires Media Source Extensions. Use the printed URL to reload the page.
+The service prints `http://127.0.0.1:<port>/?token=<token>`. The page removes the token from the address bar and keeps it across reloads in the same tab. API and hls.js requests send it in `X-MuxShift-Token`, while same-origin MP4 URLs carry it in the `token` query parameter. Local HLS requires Media Source Extensions. After restarting the service, open the newly printed URL.
 
 Behind a proxy: the desktop app reads `HTTP_PROXY`/`HTTPS_PROXY`, including their lowercase names. If either proxy variable is set, the environment configuration is kept. If neither is set, the app uses the Windows Internet Settings proxy, applies the HTTP and HTTPS entries separately, and follows `ProxyOverride` rules. Loopback addresses are always reached directly.
 
@@ -76,7 +76,7 @@ Select `+` in the stage's Sources panel or the add button on an empty stage to o
 
 In Settings → About → Browser extension, choose "Open the folder", or open the `extension` folder in the install directory. Enable developer mode in `edge://extensions` or `chrome://extensions` and load the unpacked extension. Enter the one-time code from the desktop's Diagnostics page in the popup to pair without a Native Host. Closing the desktop window ends the pairing. Use a new code the next time you open it.
 
-Use the keyboard to select and send a candidate, or expand the arrow at the end of its row to copy the full link. Supported live pages offer “Resolve and send”. After navigating or reloading, reopen the popup to scan again. Once the desktop accepts the request, check Stage → Sources for playback status.
+Use the keyboard to select and send a candidate, or expand the arrow at the end of its row to copy the full link. On supported live pages, find the stream address and review it before sending. After navigating or reloading, reopen the popup to scan again. Once the desktop accepts the request, check Stage → Sources for playback status.
 
 The extension can send a resolved HTTP(S) address from Bilibili live rooms and supported Twitch, Kick, and YouTube pages. The address may be signed. An opaque cross-origin response can show that a mirror answered. The desktop still reads the playlist to determine whether it can open it.
 

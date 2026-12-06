@@ -1,40 +1,44 @@
 # 维护者发行说明
 
-MuxShift 只有一个发行产品：Windows amd64 桌面版 ZIP。版本、更新记录与发布资产一一对应，任一环节对不上就不发布。
+MuxShift 只有一个发行产品，即 Windows amd64 桌面版。每次发布提供便携 ZIP 与按用户安装器两份资产，版本、更新记录与资产必须一一对应，任一环节对不上就不发布。
 
 | 项目 | 内容 |
 | --- | --- |
 | 版本来源 | 仓库根目录 `VERSION`（`x.y.z`），`CHANGELOG.md` 的同名版本章节 |
 | 标签 | annotated tag `vX.Y.Z` |
 | 发布渠道 | GitHub Releases |
-| 正式资产 | `muxshift-<version>-windows-amd64.zip`（便携 ZIP）与 `muxshift-<version>-windows-amd64-setup.exe`（按用户安装器）；两者携带同一套目录：`muxshift.exe`、`LICENSE`、`VERSION.txt` 在顶层，浏览器扩展在 `extension\`，文档在 `docs\` |
+| 正式资产 | `muxshift-<version>-windows-amd64.zip`（便携 ZIP）与 `muxshift-<version>-windows-amd64-setup.exe`（按用户安装器） |
+| 资产内容 | 两种形式得到同一套目录：`muxshift.exe`、`LICENSE`、`VERSION.txt` 在顶层，浏览器扩展在 `extension\`，文档在 `docs\`。发行包不含样例媒体、ffmpeg 或人声分离权重 |
 
 ## 发行流程
 
-1. **版本准备随功能或修复的 PR 一起完成，不单独提交版本 PR。** 同一提交里更新 `VERSION`、`CHANGELOG.md` 的双语条目，版本号变化时还要运行 `scripts\winres.ps1` 重新生成并提交 `desktop\rsrc_windows_amd64.syso`；合入 `dev`、再经审查合入 `main` 后，该提交才具备发布资格。
-2. **打标签是独立的一步：手动触发 `tag.yml`，输入精确版本。** 它只核对并打标签，不构建任何产物，检查项有四项：`VERSION` 与输入一致、目标标签不存在、提交等于当前 `main` 头部、`main` push CI 已经通过；任一项不满足就以失败状态结束，不自动提交版本、不强制打标签、不跳过检查。
-3. **发布是另一个独立步骤：标签存在后，手动触发 `release.yml` 并输入同一版本，`release.yml` 从不创建或移动标签。** 它先确认标签存在、`VERSION` 与标签一致，再检出该标签构建并运行 `scripts\verify-release.ps1`。该脚本从两个不同目录各克隆一次仓库并在两边构建，要求两次产出的字节一致（`-trimpath` 并关闭 cgo）。它还检查二进制自述的提交与标签提交相同、不含构建机器的路径、PE 资源里有图标与版本块、版本块与 `VERSION` 一致，并确认发布目录带上 `extension\` 与 `docs\`。随后 `release.yml` 调用 `scripts\build-installer.ps1` 生成安装器；`installer\muxshift.iss` 用 `#error` 拒绝缺少 `extension\manifest.json` 的发布目录，因而不会产出装好却没有扩展的安装包。
-4. **生成 Release 正文，中文在前、English 在后，末尾不追加中英混排的内容。** 正文由 `scripts\release-notes.ps1 -Tag vX.Y.Z -Asset <zip> -Setup <setup.exe>` 生成：版本章节从 `CHANGELOG.md` 提取，标题只写 `MuxShift vX.Y.Z`，随后按实际产出的 ZIP 与安装器追加「下载」与「校验下载」两节，列出文件名、大小、SHA-256 和下载链接。
-5. **创建 Release 草稿并核对后再公开。** 草稿里应当只有本次实际产出的 ZIP、安装器与 `VERSION.txt`，SHA-256 与文件一致；公开后不移动标签、不替换二进制，说明有误时只修改正文。
+1. **版本准备随功能或修复的 PR 完成** 同一提交更新版本、双语更新记录与 README 下载信息，版本变化时重新生成 Windows 资源。改动经审查合入 `main` 后才具备发布资格。
+2. **打标签是独立步骤** 手动输入精确版本并运行标签工作流。工作流要求版本一致、标签不存在、提交等于当前 `main` 头部且该提交的 CI push 运行全部成功，否则失败。
+3. **发布是另一个独立步骤** 标签存在后输入同一版本，发布工作流确认标签与版本一致后检出标签构建。构建脚本生成 ZIP 与第三方许可，校验脚本检查双目录构建、提交、路径、PE 资源和扩展/文档，随后安装器脚本生成按用户安装器。
+4. **生成 Release 正文** 发行说明脚本从双语更新记录和实际资产生成正文。标题只写产品名与版本，中文在前、English 在后，各语言列出文件名、大小、SHA-256 与下载链接。
+5. **创建草稿并核对后公开** 草稿只上传本版本实际产出的 ZIP、安装器与版本说明，校验和必须与文件一致。公开后不移动标签或替换二进制，正文有误时只修改正文。
+
+版本入口为 `VERSION`、`CHANGELOG.md`、`README.md`、`README.en.md` 和 `desktop\rsrc_windows_amd64.syso`。标签与发布入口为 `.github\workflows\tag.yml`、`.github\workflows\release.yml`、`scripts\release.ps1`、`scripts\verify-release.ps1`、`scripts\build-installer.ps1` 与 `scripts\release-notes.ps1`。
+`installer\muxshift.iss` 用 `#error` 拒绝缺少 `extension\manifest.json` 的发布目录。安装器用 `ignoreversion` 覆盖程序文件，并在升级前删除旧的 `extension\`、`docs\` 与旧顶层快捷方式。
 
 ## 更新记录规则
 
 - `CHANGELOG.md` 只记录已经实现、与使用或兼容性有关的变化，不记录开发过程、未完成的计划或路线图。
 - `[Unreleased]` 随功能累积，发行时整体移入 `[X.Y.Z] - YYYY-MM-DD`。中英文条目语义必须一致。
 - 分类按需使用 **新增 / 改进 / 修复 / 安全 / 兼容性 / 移除**，不预留空分类。脚本会拒绝空分类、模板注释和 `TODO`/`TBD` 占位。
-<!-- lint-ignore-next-line banned-phrases -->
-- 发布说明描述可观察的行为，不把「位置已落定」写成「帧已呈现」，不把实验性能力写成产品能力。
+- 发布说明只描述可观察行为，位置稳定不等于目标帧已呈现，实验性能力不得写成产品能力。
 
 ## 本地构建与校验
 
 ```powershell
-scripts\winres.ps1          # 版本变了才需要，产物要提交
-scripts\release.ps1         # 产出 dist\muxshift-<version>-windows-amd64
-scripts\verify-release.ps1  # 干净克隆、双目录构建、资源与路径检查
-scripts\build-installer.ps1 # 在发布目录外包一层按用户安装器（需要 Inno Setup 6）
+scripts\winres.ps1
+scripts\release.ps1
+scripts\verify-release.ps1
+scripts\build-installer.ps1
+scripts\release-notes.ps1 -Tag vX.Y.Z -Asset <zip> -Setup <setup.exe>
 ```
 
-工作树有未提交的改动时，`release.ps1` 拒绝构建，传入 `-AllowDirty` 才会继续，并把产物的版本号标成 `+dirty`。版本块与 `VERSION` 不一致时，`release.ps1` 同样拒绝构建。
+`winres.ps1` 只在版本变化时运行，产物需要提交。`release.ps1` 输出 `dist\muxshift-<version>-windows-amd64\` 与同名 ZIP。工作树有未提交改动时它拒绝构建。传入 `-AllowDirty` 后可以构建，但产物版本标为 `+dirty`，不能用于发布。版本块与 `VERSION` 不一致时同样拒绝构建。`verify-release.ps1` 需要 Git、Windows 和可用的 Go 工具链。`build-installer.ps1` 需要 Inno Setup 6。
 
 ## 失败与回退
 
@@ -47,4 +51,5 @@ scripts\build-installer.ps1 # 在发布目录外包一层按用户安装器（�
 
 - 仓库与发布说明里不出现个人绝对路径、局域网地址、令牌或凭据。
 - 构建产物 `dist/` 不入库。`VERSION.txt` 只写版本、提交、构建时间、SHA-256 与 `-version` 输出。
+- `THIRD-PARTY.md` 从发布二进制的依赖图生成，只列实际链接的第三方 Go 模块及其许可文本，不列仓库自身模块或未随桌面包发布的 hls.js。生成失败时停止发布。
 - 发布日志只保留判断发布状态所需的非敏感证据。

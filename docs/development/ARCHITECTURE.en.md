@@ -11,15 +11,26 @@ The desktop can play a cut recording and seek within a replay. It authorizes eac
 | Directory | Current state | Responsibility boundary |
 | --- | --- | --- |
 | `core/` | Session configuration model | Shared media-session configuration and control contracts |
+| `core/align/` | Experimental alignment algorithms | Compares envelopes and candidate offsets; writes no timeline and controls no player |
 | `core/hls/` | HLS metadata reading | Reads playlists, tracks, and first sample times; no transcoding and no serving |
+| `core/dvr/` | Bounded replay buffer | Stores segments, reports gaps and contiguous ranges, cuts recordings, manages leases, and plans seeks inside recorded content |
+| `internal/filelock/`, `internal/netguard/` | Runtime guards | Exclusive cross-process file ownership and guarded network dialing and redirect validation |
 | `desktop/` | MyGo desktop experiment | Scene rail, canvas and console; registers several sources into one Core session, shows and hears what its scene selects, and owns the player lifecycle; no shared business logic |
+| `desktop/internal/` | Desktop UI-free support packages | `atomicfile`, `mediauri`, `sessionstore`, `settings`, `version` and `win` own atomic writes, address rules, session files, settings, build information, and Windows helpers |
 | `web/` | Web client (hls.js and MSE) | Loopback-only session service and static page; browser limits stay visible instead of being assumed equal to the desktop |
 | `extension/` | Browser extension | Hands the one page address the user picked to the running session; copies no cookies, headers, or keys |
+| `tools/align/` | Experimental script | Estimates an offset from audio envelopes or video frame fingerprints; not on the playback path |
 | `tools/separate/` | Experimental script | Splits one recording into vocal and non-vocal WAV files with a model you supply; not on the playback path and the weights are not published with the repository |
-| `design/`, `tools/designtokens/` | Design base values and generator | `design/tokens.json` holds the shared base colours, radii, spacing and type sizes and generates `web/tokens.css`; the desktop keeps the same base in `desktop/tokens.go` and adds the Midnight, Graphite, Daylight, Celadon and Noir runtime themes |
+| `design/`, `tools/designtokens/` | Design base values and generator | `design/tokens.json` is the single source for shared base values and generates Web and desktop files; `go run ./tools/designtokens --check` checks the output |
+| `installer/`, `scripts/` | Packaging and release tools | Builds the portable package and per-user installer and verifies versions, builds, assets and third-party notices |
 | `testplace/` | Ignored local directory | Experiments, temporary notes, and agent working material |
 
 The intended client-to-core dependency direction is `desktop → core ← web`; the browser extension integrates through an explicit protocol instead of depending on the desktop UI. These are ownership constraints, not existing runtime calls.
+
+`desktop/*_scenario.go`, `desktop/scenarios.go`, `desktop/webview_poc.go` and
+`desktop/webpanel/` are selected by `//go:build scenarios`. The default build uses
+`desktop/scenarios_stub.go` and contains no scripted scenarios, WebView proof of
+concept, or scenario command-line flags.
 
 ## Core session model
 
@@ -29,7 +40,7 @@ The intended client-to-core dependency direction is `desktop → core ← web`; 
 
 `core.Timeline` maps one shared event time to each track's media time with `targetMediaTime = sharedEventTime + mappedOffset`. A positive offset marks a track whose media clock runs ahead, so following it live means holding it back by that offset; a negative offset marks a track that has not reached the current event yet. Setting an offset replaces the previous one, so applying the same calibration twice does not accumulate. A track without an offset is reported as `not_aligned` instead of being placed at a guessed time.
 
-`core.Playhead` is the shared event clock: it starts paused at zero, advances only while playing, and seeking keeps the paused or playing state. Pause, resume, and seek move this clock and every track's target together; they never change a stored offset. Neither type decodes media, seeks a player, or talks to a network.
+`core.Playhead` is the shared event clock: it starts paused at zero, advances only while playing, and seeking keeps the paused or playing state. Pause, resume, and seek move this clock and every track's target together; they never change a stored offset. `Timeline.AdjustShift` adds or subtracts one step from the stored offset and returns the new value, so ten 0.1-second nudges produce one second. An overflow returns `core.ErrTimeRange` and leaves the old offset in place. Neither type decodes media, seeks a player, or talks to a network.
 
 ## HLS metadata reading
 
@@ -83,24 +94,80 @@ Manual alignment uses a Core timeline with per-track offsets and a shared event 
 
 A nudge validates the target before storing an offset. A target before the player's first frame leaves the existing offset intact. Unaligned mute protection is off by default, so a new source can be heard. Enable it in Settings → Playback to allow or revoke unaligned audio per source.
 
-A player's `Position()` is that stream's own time, not content time: two streams starting at different points show different content at the same position, so a cross-source comparison has to use a content mark such as burnt-in timecode. The measured residual is about 0.1s, which comes from the seek landing point and the reported position.
+A player's `Position()` is that stream's own time, not content time. Two streams starting at different points show different content at the same position, so a cross-source comparison has to use a content mark such as burnt-in timecode. A reported position also does not prove that the target frame is visible.
 
-The player adapter keeps engine details behind `desktop/player.go`: it exposes only the operations a controlled player needs — play, pause, seek, volume, mute, close — and a read-only state of ready, playing, buffering, position, duration and error, while drawing, handover and waking still use the raw player, so replacing the engine would not touch the session or the command layer. The time base is fixed in `desktop/timebase.go` as `media = event + offset`, and both conversions reject negative values and overflow. The baseline matrix — one, two and four sources plus live-and-file — is collected by `desktop/playback_scenario.go`, which records readiness, position advance, pause freeze and picture/sound switching while CPU, working set and GPU are sampled: at four sources the peak is 9.66s of CPU per sampling window, 291 MB of working set and 25% GPU, and a position that stops advancing or a picture that does not freeze on pause counts as a failure. The lifecycle scenario covers three rapid reloads, adding and removing sources at runtime, an address that cannot open, and closing down to zero: only the last reload owns the source, window and session agree after a removal, an HLS source added at runtime can become ready, and an unreachable address fails silently (`ready=false`, `err=nil`), so the interface may only show "not ready" instead of inventing a reason. The engine decision is to keep MyGo (pinned at `5a2f9c6`, MIT): none of the gaps failed an acceptance check, and the alternatives — libmpv, a hand-written FFmpeg renderer, the WebView — all cost licence, distribution or integration work first; a timeboxed spike is allowed only when a PCM tap, multiple audio tracks per source, sub-100ms two-source control or a non-Windows client becomes a requirement.
+The player adapter keeps engine details behind `desktop/player.go`. It exposes
+play, pause, seek, volume, mute and close operations and a read-only state for
+readiness, playback, buffering, position, duration and errors. Drawing, handover
+and waking still use the raw player. The time base in `desktop/timebase.go`
+converts both directions as `media = event + offset` and rejects negative values
+and overflow.
 
-The replay window lives in `core/dvr` and `desktop/dvr.go`. `core/dvr` stores one source's segments in a directory, one file per sequence number, rejects a segment that is not a transport stream, keeps a gap instead of hiding it when a sequence number is skipped or a download fails, measures that gap from program-date times when both ends have one, and reports the contiguous ranges it really holds. `Retention` and `MaxBytes` bound the directory; `Evict` removes the oldest segments that are not protected, and `Close` removes the files and the directory it created. `Join(from)` writes the stored range that holds `from` as a new transport stream file in the buffer directory, so a start that falls inside a segment begins at that segment's first frame, a range that crosses a gap is refused, and the resulting file plays on its own. Each call publishes a new file: a published recording is never overwritten, so a player that has one open keeps reading the bytes it was given, and `Close` removes every recording the buffer published along with the segments. `Record(from)` performs the same cut and also returns a `Recording`: a unique id and file name, the requested buffer time, the buffer time of the file's real first and last frame, the sequences it holds, the ranges and gaps as they stood, the source identity, and the file's size and timestamp. The bytes go to a temporary `.<id>.part` file that is renamed only after it is complete, so a failed cut removes its own temporary file and cannot damage an earlier recording. `Recording.BufferTime(position)` is `position + StartBufferTime` on the buffer's own clock, which begins at the first segment the buffer stored, not on the source's media clock. Reaching the source clock needs a measured `Anchor{Source, BufferStart, MediaStart}`: `SourceMediaTime(position, anchor)` refuses with `ErrNoAnchor` when the anchor is missing or belongs to another source, instead of assuming the buffer started at zero. `EventTime(position, anchor, offset)` adds `StartBufferTime` to the file position and maps that buffer time through `Anchor.ContentTime` -- buffer time is the content clock the Core timeline holds -- then subtracts the confirmed track offset, because Core fixes `media = event + offset`; `SourceMediaTime` stays the explicit container-domain mapping for opening a file at a timestamp. `Valid()` reports whether the file still exists at that size. The requested time is not the file's first frame; only a request exactly on a segment boundary makes the two equal. A published recording stays while a consumer holds it: `Lease(id)` hands out a reference that the desktop takes when a player opens the file and gives back when that player really closes, so `Release` and `Close` remove only recordings nobody holds, and a file Windows still has open is reported through `PendingCleanup` instead of being assumed deleted. The recording budget (`Options.RecordingBytes`) is separate from the segment budget: a cut first drops the oldest recording nobody holds and is refused with `ErrNoSpace` when everything left is leased, so room is never made by deleting a file a player is reading. The `lease` scenario shows the rule end to end: with a 5 MiB budget and one leased snapshot, three further cuts each drop an unleased one, the leased file stays valid and still decodes after `Close` removed every segment, and it disappears only after the consumer closed and the lease went back. `-dvr-recording-bytes` sets that budget (default 256 MiB; 0 means unbounded) and the desktop takes one lease per player instance.
+The desktop normally waits three frames before queuing a retired player for
+close. When the window stops drawing because it is minimized or hidden, the
+retirement timer advances the queue on the drawing thread. The recording lease
+is released after the player closes.
 
-Switching a source to a recording is a transaction in `desktop/replay_swap.go`, not an address change. The cut and its lease happen in one buffer lock (`RecordAndLease`), the replacement player is opened on the drawing thread, and the switch is committed only after that player shows a picture: then the item's player, recording and lease are replaced in one main-thread step, and the old player is closed before its lease goes back. A player that cannot open the file, one that never starts and a switch overtaken by a later one all close the replacement, give its lease back and leave the picture and lease the item already had. The item keeps its own address and Core source throughout; the recording it is showing is recorded next to them, so the window and the logs can say "this is history of source 1" instead of pretending the source moved. Closing a source while a switch is still waiting finishes that replacement once — a `sync.Once` owns its player and lease, so the close and a late rollback cannot both give the same lease back — and a player that was showing a recording keeps its lease until it is really closed, even while it waits paused for another player to take over. A buffer only cuts recordings for the source it was started for, and a source that is not in the scene keeps its replacement hidden, so a background switch never takes the picture. The `swap` scenario covers the six switch paths, fails the run when a lease count or the recording on the stage is wrong, and asserts "no lease open" and "no player open" separately; `swap-two` covers a buffer of another source and a background switch.
+Scenarios selected by `-tags scenarios` cover three rapid reloads, adding and
+removing sources at runtime, an address that cannot open, and closing down to
+zero. Only the last reload owns the source. Window and session agree after a
+removal. An HLS source added at runtime can become ready. An unreachable address
+may remain at `ready=false`, `err=nil`, in which case the interface shows "not
+ready" instead of inventing a reason. The desktop currently pins MyGo at
+`5a2f9c6` (MIT) for native Windows playback. Other media engines are not current
+dependencies and would require separate licence, distribution and integration
+work.
+
+The replay window lives in `core/dvr` and `desktop/dvr.go`. `core/dvr` stores one source's segments in a directory, one file per sequence number, rejects a segment that is not a transport stream, keeps a gap instead of hiding it when a sequence number is skipped or a download fails, measures that gap from program-date times when both ends have one, and reports the contiguous ranges it really holds. `Retention` and `MaxBytes` bound the directory; `Evict` removes the oldest segments that are not protected, and `Close` removes files that no reader holds and eventually removes directories the buffer owns. `Join(from)` writes the stored range that holds `from` as a new transport stream file in the buffer directory, so a start that falls inside a segment begins at that segment's first frame, a range that crosses a gap is refused, and the resulting file plays on its own. Each call publishes a new file: a published recording is never overwritten, so a player that has one open keeps reading the bytes it was given, and `Close` removes every recording the buffer published along with the segments. `Record(from)` performs the same cut and also returns a `Recording`: a unique id and file name, the requested buffer time, the buffer time of the file's real first and last frame, the sequences it holds, the ranges and gaps as they stood, the source identity, and the file's size and timestamp. A cut pins its source segments and reserves space under the buffer lock. It streams those files to a temporary recording outside the lock, then checks the budget and publishes under the lock. Eviction and close preserve pinned segment files until the last cut releases them. `Recording.BufferTime(position)` is `position + StartBufferTime` on the buffer's own clock, which begins at the first segment the buffer stored, not on the source's media clock. Reaching the source clock needs a measured `Anchor{Source, BufferStart, MediaStart}`: `SourceMediaTime(position, anchor)` refuses with `ErrNoAnchor` when the anchor is missing or belongs to another source, instead of assuming the buffer started at zero. `EventTime(position, anchor, offset)` adds `StartBufferTime` to the file position and maps that buffer time through `Anchor.ContentTime` -- buffer time is the content clock the Core timeline holds -- then subtracts the confirmed track offset, because Core fixes `media = event + offset`; `SourceMediaTime` stays the explicit container-domain mapping for opening a file at a timestamp. `Valid()` reports whether the file still exists at that size. The requested time is not the file's first frame; only a request exactly on a segment boundary makes the two equal. A published recording stays while a consumer holds it: `Lease(id)` hands out a reference that the desktop takes when a player opens the file and gives back when that player really closes, so `Release` and `Close` remove only recordings nobody holds, and a file Windows still has open is reported through `PendingCleanup` instead of being assumed deleted. The recording budget (`Options.RecordingBytes`) is separate from the segment budget: a cut first drops the oldest recording nobody holds and is refused with `ErrNoSpace` when everything left is leased, so room is never made by deleting a file a player is reading. The `lease` scenario shows the rule end to end: with a 5 MiB budget and one leased snapshot, three further cuts each drop an unleased one, the leased file stays valid and still decodes after `Close` removed every segment, and it disappears only after the consumer closed and the lease went back. `-dvr-recording-bytes` sets that budget (default 256 MiB; 0 means unbounded) and the desktop takes one lease per player instance.
+
+Switching a source to a recording is a transaction in `desktop/replay_swap.go`, not an address change. `RecordAndLease` publishes the recording and issues its lease under one buffer lock, the replacement player is opened on the drawing thread, and the switch is committed only after that player shows a picture: then the item's player, recording and lease are replaced in one main-thread step, and the old player is closed before its lease goes back. A player that cannot open the file, one that never starts and a switch overtaken by a later one all close the replacement, give its lease back and leave the picture and lease the item already had. The item keeps its own address and Core source throughout; the recording it is showing is recorded next to them, so the window and the logs can say "this is history of source 1" instead of pretending the source moved. Closing a source while a switch is still waiting finishes that replacement once — a `sync.Once` owns its player and lease, so the close and a late rollback cannot both give the same lease back — and a player that was showing a recording keeps its lease until it is really closed, even while it waits paused for another player to take over. A buffer only cuts recordings for the source it was started for, and a source that is not in the scene keeps its replacement hidden, so a background switch never takes the picture. The `swap` scenario covers the six switch paths, fails the run when a lease count or the recording on the stage is wrong, and asserts "no lease open" and "no player open" separately; `swap-two` covers a buffer of another source and a background switch.
 
 Three identities are kept apart and never stand in for one another. `PlayerGeneration` names one player's life inside an item and moves when a switch replaces that player. `SourceMediaEpoch` names one run of the source's media clock: `Buffer.Epoch()` starts at `Options.SourceEpoch` (or 1) and moves forward when the playlist states `EXT-X-DISCONTINUITY`, so a recording cut before the jump keeps the epoch it was cut in. `BufferInstance` names one DVR buffer: `Buffer.Instance()` is fixed when the buffer is created, so two buffers of the same source keep two clocks even though their recordings name the same source. `RecordAndLease` copies the instance and the epoch into the `Recording`, and `Anchor` declares the same three things plus the interval it was measured in. `SourceMediaTime` refuses with `ErrNoAnchor` unless the anchor was measured (`MeasuredAt`), names the recording's source, came from the same buffer instance, is for the same epoch, and states an interval that contains the buffer time being mapped. A replay switch therefore increments only the player generation: the `swap` scenario prints `buffer buf-… epoch 1 -> buf-… epoch 1, generation 1 -> 2` and fails the run when any of the three values moves.
 
-An anchor is **measured**, never inferred from the source id: `desktop/replay_clock.go` asks ffprobe for the container timestamp of the recording's first frame and pairs it with `Recording.StartBufferTime`, so the interval it explains covers that recording. The measurement runs in the background as soon as the buffer holds a segment and never on the drawing thread. An anchor names **which segment it measured**, not when it was measured: `Buffer.CurrentSegment()` hands out that segment, its epoch and its buffer instance under one lock, so after a discontinuity the measurement follows the new clock; a failure is not cached forever, but the trigger for retrying it is **the buffer storing another segment** (`Buffer.NewestSegment()`), not each poll, and a measurement that succeeded is not repeated as the range grows. When one segment cannot be read twice, the runner measures the newest segment instead and anchors on that segment's own buffer start, so windows before it stay refused rather than extrapolated. Conversion follows `B = R + StartBufferTime`, `C = B` (content time: buffer time, counted from the buffer's first segment) and `E = C − the track's confirmed offset`, while the container mapping `M = Anchor.MediaStart + (B − Anchor.BufferStart)` is only used to place a position inside a file, and refuses instead of extrapolating when the anchor was not measured, names another source or buffer instance, is from before a discontinuity moved the epoch, starts after the window being converted, when no single contiguous range holds the whole window (`Buffer.RangeContaining` decides that under one lock, so a skipped segment inside one epoch ends the range even though the epoch has not moved and one anchor must not bridge it), or when the track has no confirmed offset in the Core timeline — a zero offset is legal, an unconfirmed one is not. `commonReplay` therefore no longer treats buffer time as media time: it converts each source's `Available()` start through that source's measured anchor and derives the end from the window's length, because buffer time and media time run together within one epoch and only the start is a measured sample. In one `swap` run over `hls-vod` the media time at buffer `0s` was `1.466667s`, which is how different the two clocks are; running `dvr` over `live-a` and `live-b` measured container PTS bases about 52 seconds apart and reported "do not overlap", where subtracting buffer times had treated them as the same stretch. The positive case is two playlists of one event: the second carries the same encoded frames with every container timestamp four seconds later, ffprobe and per-frame hashes confirm both halves of that claim, and because the frames are the same the content offset is zero. The `common` scenario confirms a zero offset on both sources and gets the window `0s..30s`, while the anchors still report container starts 1.47 s and 5.47 s apart. Writing that four-second container gap into a track offset instead shrinks the window to `0s..26s`, which is why the gap never becomes an offset, and dropping the confirmation makes `commonReplay` refuse with `ErrNotAligned`. The same run also showed the two clocks are not the same clock: a player seek and `Position()` follow the file's own presentation time from its first frame, while the anchor is measured in the container's timestamps, and on material with a mux delay the two differ by that delay — which is why event time is built on content time and the container mapping only opens files. The shared window is now a candidate intersection on the content clock, but it is still not an authorised seek range: a player position that has settled is not a confirmed frame. The conversion lives in `desktop/replay_clock.go` as a small `mediaClock` measured from the anchor: `Player(container)` subtracts the file's first container timestamp and `Container(player)` adds it back, and `playerWindow` maps a buffered window onto the positions a player can seek to, noting that a file cut at the buffer start opens at `anchor.BufferStart`. Converting two files whose frames are the same but whose timestamps differ by four seconds gives both the window `0s..30s`, so the shift stays in the conversion and never becomes a track offset.
+An anchor is **measured**, never inferred from the source id. `desktop/replay_clock.go`
+asks ffprobe for the container timestamp of the recording's first frame and pairs
+it with `Recording.StartBufferTime`. Measurement runs in the background after
+the buffer holds a segment and never on the drawing thread. An anchor names the
+segment it measured through `Buffer.CurrentSegment()`, which returns the
+segment, epoch and buffer instance under one lock. A failed measurement is
+retried when `Buffer.NewestSegment()` reports another stored segment. If one
+segment cannot be read twice, the runner measures the newest segment and anchors
+on that segment's own buffer start. Earlier windows stay refused.
+
+Conversion follows `B = R + StartBufferTime`, `C = B` and
+`E = C − the track's confirmed offset`. The container mapping
+`M = Anchor.MediaStart + (B − Anchor.BufferStart)` is used only to place a
+position inside a file. It refuses an unmeasured anchor, another source or
+buffer instance, an epoch changed by a discontinuity, a window before the
+measured segment, a window not contained in one contiguous range, or a track
+without a confirmed offset. A zero offset is valid only when confirmed.
+
+`commonReplay` converts each source's `Available()` start through its measured
+anchor and derives the end from the window length. It does not subtract raw
+buffer times as if they were media times. Container timestamps and content time
+are distinct. Two files with the same frames but shifted container timestamps
+can map to the same content time and player window. Material with a mux delay
+also differs between the player's presentation time and its container time, so
+event time is built on content time and the container conversion is used only to
+open files.
+
+The shared window is a candidate intersection on the content clock. It becomes
+an authorised seek range only after `PlanSeek` succeeds. A settled player
+position still does not confirm the frame.
 
 
 A recording's own timeline is the buffer's clock, which begins at the first segment the buffer stored, so position `p` inside the file is buffer time `StartBufferTime + p`, where `StartBufferTime` is the first frame's buffer time and usually less than one segment before the request. That clock is not the source's media clock: the buffer may have joined a live stream mid-flight, so a recording is only placed on the source clock through an `Anchor` measured for that source instance, and a missing or foreign anchor is refused rather than defaulted to zero. Shared event time then subtracts the confirmed track offset. The `contract` scenario checks this against a source with a burned-in timecode: asking for 3 s produces a file that starts at 2 s, its first frame shows `00:00:02.000`, one second into the file the burned-in clock reads `00:00:03.000`, the time that was asked for, and a second cut leaves the first file intact.
 
 The desktop adapter polls each live source's playlist once a second into such a buffer, independently of the picture: pausing the output does not pause the input. Two buffered sources agree on a common window by converting each `Available()` range to shared event time with the same offset rule as the timeline and intersecting the results; a source without a known offset makes the answer an error rather than a guess, and a source whose range does not overlap is reported rather than silently dropped.
 
-Putting a recording into a running session works in two shapes. The recording can be registered as a source when the session starts and be shown through the scene, and a source imported while the session runs can be opened and shown too: the player is created on the drawing thread and, once it reports ready, the stage draws it and the position advances. The `replay` scenario measures four ways of opening a recording (registered at startup, hidden then switched to, imported while the session runs, and reopened over an existing card) and all four reach `ready=true` with a picture whose burned-in timecode matches the position; the `sources` scenario imports a file while the session runs and reads `ready=true`, `picture=[track-5]`. The file `Join` writes also plays when it is the only source of a process started for it, which is what `desktop`'s `-replay` mode does.
+A recording can be registered as a source when the session starts and shown
+through the scene. A source imported while the session runs can also open and
+draw: the player is created on the drawing thread, and after it reports ready
+the stage draws it and the position advances. The `replay` scenario covers four
+opening paths: registered at startup, hidden then switched to, imported while
+the session runs, and reopened over an existing card. The `sources` scenario
+covers an imported local file. A file written by `Join` can be opened as the only
+source of a separate process, which is what `desktop`'s `-replay` mode does.
 
 A card created or reopened while the session runs can draw a picture: players are created on the drawing thread, and both live playlists and recordings draw normally.
 
@@ -122,8 +189,13 @@ Conversion and refusal:
 - Opening a player is a different conversion: `M = Anchor.MediaStart + (B − Anchor.BufferStart)` (container time), then `playerWindow` turns that into a player window.
 - An anchor must be measured (`MeasuredAt` non-zero), name the recording's source, the same buffer instance and the same epoch, and state an interval that covers the position being converted; anything else returns `ErrNoAnchor` instead of extrapolating.
 - A position inside a recording is a **file position**, not buffer time; `Recording.EventTime` adds `StartBufferTime` itself, so callers must not add it again. The reverse goes through `replayPosition`.
-- Two files with the same content but different container timestamps convert to the same event time (measured: two sources four seconds apart in the container both put content 6s at event 6s). That shift stays in the file-position conversion and never becomes a track offset; giving the second source a four-second `TrackOffset` would falsify what a track offset means in the product.
-- A shared window is a candidate intersection: it lies in content time, but `Position()` settling still does not mean the target frame is on screen (steady playback lags by a bounded 35ms in an MP4 and about 720ms in a TS recording), so it becomes a seekable range only when `PlanSeek` authorises it.
+- Two files with the same content but different container timestamps can convert
+  to the same event time. That shift stays in the file-position conversion and
+  never becomes a track offset. Writing the container difference into the
+  second source's `TrackOffset` would falsify what a track offset means.
+- A shared window is a candidate intersection in content time. A settled
+  `Position()` still does not mean the target frame is on screen, so the window
+  becomes a seekable range only when `PlanSeek` authorises it.
 
 The replay inspector accepts a position inside the candidate common window. `PlanSeek` authorizes that target separately for each source, and the transaction confirms ownership before committing. The account distinguishes refusal, rollback, and position settled. A settled position does not confirm frame presentation.
 
@@ -248,7 +320,10 @@ The account is read-only. It derives from a finished suggestion plus the
 session as it is now, and rendering it writes no shift, so a window that redraws
 cannot align anything. Refusals keep their measurements visible: a refused
 comparison still shows the windows it read and the peak it found, because that is
-what makes the refusal checkable, but it never shows a proposal.
+what makes the refusal checkable, but it never shows a proposal. The inspector
+uses the warning colour for the latest comparison failure even when an older
+valid proposal remains visible. The colour returns to the proposal's state only
+after the failure is cleared.
 ### Reading the timeline
 
 The dock is a read-only view of what the session actually knows, one line per
@@ -267,13 +342,12 @@ Three things stay apart, because they answer different questions:
   and `stream` otherwise; the file position is not the buffer's content time
   (see the replay clock contract).
 
-A track with no shift reads `not aligned`, never `+0.0s`: an unknown alignment
-and an alignment that happens to be zero are different facts, and the dock used
-to print the same number for both. The reference comes from the sync group that
-exists, not from whichever source is first in the window, and a row describes
-the reference track itself when it belongs to that source: Core allows an audio
-track to be the reference, so a row that always picked the picture would hide
-the very track the group aligns to.
+A track with no shift reads `not aligned`, never `+0.0s`. An unknown alignment
+and an alignment that happens to be zero are different facts. The reference
+comes from the sync group that exists, not from whichever source is first in the
+window. A row describes the reference track itself when it belongs to that
+source. Core allows an audio track to be the reference, so always choosing the
+picture would hide the track the group aligns to.
 
 Drawing the view is a pure read: it sets no shift, moves no playhead and touches
 no player, so a frame that redraws the dock cannot change what a person aligned.
@@ -290,9 +364,31 @@ The account is an immutable value held by the session: `lastReport` returns a co
 Two details follow from that contract. Whether a source has a position is carried by the transaction's "measured" flag, not by the value: a player that really reports `0s` for a 10 ms target has been measured, and the report keeps `requested 10ms, reported 0s, residual -10ms` in milliseconds (`time.Duration` wording) rather than rounding it away. And an account never moves backwards: a transaction that finishes earlier but publishes later keeps its line in the log, yet cannot replace the account of a request that came after it, so a surface never shows an old success over a fresh refusal.
 ## Web client
 
-`web/` is one Go package (`package main`) plus three static files. A single process serves the embedded page, exposes one Core session as JSON to that page, and serves the test media under `/media/`. It binds a loopback address only (`-addr` is refused unless it is loopback) and prints an address carrying a token at startup. The token appears once in that bootstrap address, becomes an HttpOnly `SameSite=Strict` cookie, and the page strips it from the address bar; the native host sends it as `X-MuxShift-Token`. `/api/` and `/media/` both require it. A request that changes state must also pass two checks: the body must be JSON, which a plain HTML form cannot send, and `Origin`, when present, must equal the request host, so another page cannot drive the session with the cookie the browser holds. Every request must name a loopback `Host`, so a name that resolves to this machine still cannot reach the session. Responses carry no CORS header. Media is opened through `os.OpenRoot`, so `..`, a symbolic link, or a junction inside `-media-root` cannot escape it, and a scene change applies in full or is rejected in full, leaving the previous scene untouched when a volume is invalid.
+`web/` is one Go package (`package main`) that embeds `index.html`,
+`app.js`, `styles.css`, `tokens.css`, `icon.svg`, `icon.png` and `vendor/`. One
+process serves the static page, exposes one Core session as JSON, and serves
+test media under `/media/`. It binds a loopback address only and prints a
+bootstrap address carrying the page token at startup. The page strips the token
+from the address bar and sends it as `X-MuxShift-Token`. The native host uses a
+separate `X-MuxShift-Bridge` header for `/api/import`. `/api/session`,
+`/api/scene` and `/media/` require the page token. Cookies are not credentials.
 
-The page plays HLS through hls.js (the 1.7.4 light build vendored under `web/vendor/`, Apache-2.0, with its exact source, size, and SHA-256 recorded in `web/vendor/README.md`) on top of Media Source Extensions, and hands MP4 files straight to a media element. `GET /api/session` reports the sources, their tracks, and the current scene; `POST /api/scene` changes the scene through `SetSceneVideo` and `SetSceneAudio`, so the web client shares the Core meaning with the desktop: the picture comes from one source, the sound may come from another, and each level and mute state stands on its own.
+A page mutation must send JSON and an `Origin` matching the request's scheme
+and host. The Native Host sends its bridge token in `X-MuxShift-Bridge`. Every request must name a loopback `Host`, and responses
+carry no CORS header. `/media/` accepts only `.m3u8`, `.ts`, `.m4s` and `.mp4`,
+sends the matching content type and `X-Content-Type-Options: nosniff`, and uses
+`os.OpenRoot` so `..`, symbolic links and junctions cannot escape
+`-media-root`. A scene change applies in full or is rejected in full.
+
+The page plays HLS through hls.js (the 1.7.4 light build vendored under
+`web/vendor/`, Apache-2.0, with its source, size and SHA-256 recorded in
+`web/vendor/README.md`) on top of Media Source Extensions, and hands MP4 files
+straight to a media element. Local HLS requires Media Source Extensions.
+`GET /api/session` reports sources, tracks and the
+current scene. `POST /api/scene` changes it through `SetSceneVideo` and
+`SetSceneAudio`. The web client shares the Core meaning with the desktop: the
+picture comes from one source, the sound may come from another, and each level
+and mute state stands on its own.
 
 The difference from the desktop is stated rather than assumed: the web client does not align sources, keeps no history, can only seek inside what the browser has buffered, and starts a live playlist at the live edge. Browsers allow sound only after the user interacts, so every source starts muted and the first click unmutes the source the scene says is heard. Playback failures surface as hls.js error types or media element error codes, and are never smoothed over.
 
@@ -302,9 +398,21 @@ The difference from the desktop is stated rather than assumed: the web client do
 
 The popup shows candidate addresses with keyboard selection and an expandable full link on each row. A supported live page offers “Resolve and send” for the scanned page. If the page's probe cannot reach any mirror, the popup offers an unverified candidate for manual handoff. Navigation invalidates older candidates and pending responses.
 
-The popup exchanges the six-digit Diagnostics code for a token at POST /pair and stores it in chrome.storage.local. Redemption expires the code. Select New code in Diagnostics to generate another. The desktop stores its token in memory, so closing the window ends the pairing.
+The popup exchanges the six-digit Diagnostics code for a token at POST /pair
+and stores it in `chrome.storage.local`. Redemption expires the code. Five
+consecutive failures against the current code also expire it, so the user must
+generate a new code in Diagnostics. The desktop stores its token only in process
+memory, so closing the window ends the pairing.
 
-The extension posts `{url}` to `http://127.0.0.1:8731/import` with the `X-MuxShift-Handoff` token. The listener checks its own `Host`, requires an empty `Origin` or one starting with `chrome-extension://`, and accepts JSON bodies up to 8 KiB. The token authenticates the handoff against other local processes. Import logs keep only the scheme, host, and path because signed query parameters can carry credentials.
+The extension posts `{url}` to `http://127.0.0.1:8731/import` with the
+`X-MuxShift-Handoff` token. The listener requires its exact `Host`. A browser
+origin must equal the pinned
+`chrome-extension://agacmebmmcbkclbblmekgdkfcehehccl` origin, and both CORS
+preflight and response headers allow only that origin. JSON bodies are limited
+to 8 KiB. `/health` receives the same token and reports `paired`, which lets the
+extension detect a restarted desktop and discard the stale pairing. Import logs
+keep only the scheme, host and path because signed query parameters can carry
+credentials.
 
 The popup distinguishes scanning, pairing, sending, and desktop acceptance. Acceptance means the desktop has queued the import. Later playback or decoding failures appear in Stage → Sources.
 
@@ -316,7 +424,11 @@ A release ships the extension in an `extension` folder beside `muxshift.exe`, an
 
 `tools/separate/` splits one recording into a vocal and a non-vocal WAV file with chunked inference on a UVR MDX-Net ONNX export. It is not part of the playback path: neither client calls it, and there is no user-facing switch. The implementation follows the reference project `ultimatevocalremovergui` (`STFT` and `demix`): 44.1 kHz stereo, a 6144-point Hann window, hop 1024, 3072 kept bins, chunks of `hop * (dim_t - 1)` samples with Hann overlap-add, and the non-vocal stem taken as the mixture minus the vocal stem. The model input and output are both `[1, 4, 3072, 256]`.
 
-In one DirectML measurement: DirectML needs about 0.26 s per 5.92 s chunk (roughly 7.8x realtime, 6.2 GiB of video memory), plain CPU needs about 5.75 s per chunk (slower than realtime). The 5.92 s figure is the length of one model input chunk, not a measured end-to-end delay: overlap-add scheduling, encoding, buffering and player startup all add to what a listener waits for, none of it is measured, and the chunk length must not be written down as a fixed offset between two sources. On a synthetic sample (TTS commentary plus synthetic crowd noise) the vocal stem correlates 0.99 with the commentary source and the non-vocal stem 0.83 with the crowd source, with a 3e-5 reconstruction error. With real recordings (a LibriVox public-domain reading mixed with Wikimedia public-domain applause for 20 s, applause at 0.8) the vocal stem correlates 0.93 with the reading, the non-vocal stem 0.94 with the applause, and the reconstruction error is 2e-5. Commentary inside a real stadium broadcast is still unverified. The two WAV files are stems of one recording rather than two independent live sources: a real integration has to keep the source, the sample rate, the original timeline and the processing delay together, and a cross-source offset can only come from the content timestamps.
+The repository ships no model weights and no fixed test set of real programme
+recordings, so it cannot claim separation quality, end-to-end latency, or
+hardware performance. Chunk length is a model-input parameter and must not be
+used as a fixed time offset between sources. Playback integration would also
+need to preserve the source, sample rate, original timeline and processing delay.
 
 The weights have no confirmed license: the code repository states MIT, the weight repository has no LICENSE file, and the upstream issue asking about it was never answered. The model therefore lives only in the ignored local experiment directory, the script requires an explicit `--model` path, and neither the repository nor a release ships any weights.
 
@@ -326,14 +438,35 @@ The weights have no confirmed license: the code repository states MIT, the weigh
 
 Estimate alignment offset runs ffmpeg off the UI thread and correlates 16 kHz RMS envelopes sampled every 10 ms. The comparison checks minimum overlap and distinguishes peaks separated by more than 500 ms. The proposed offset is ReferenceOffset + (MediaStart_B − MediaStart_A) + LocalMatchOffset. The app checks both source identities, player generations, offsets, and group before displaying a current result. The proposal leaves the timeline untouched. Closing the window cancels the comparison.
 
-Measured on 180-second readings with `--max-lag 60`: prepared offsets of 2, 15, and 45 seconds are all estimated exactly (the resolution is the 10 ms envelope hop), an inserted 3-second silence is measured as +3 s, and a differently mixed pair as 0 s; a different recording, a looped replay, and a 1.05x speed change are all refused. An audio pair takes about 0.1 s. On the video side the fingerprint finds the right lag on the synthetic test pattern, but that pattern looks similar at every lag, so the confidence rule refuses it; the public-domain match footage download was blocked by HTTP 429, so the video path is implemented but unvalidated. Details and numbers live in `tools/align/README.md`.
+Automated tests use synthetic audio and fingerprints to cover positive and
+negative lags, invalid parameters, and output boundaries. The repository does
+not include real match footage as a fixed test asset, so the video
+fingerprint's accuracy on real broadcasts remains unverified. The tool only
+offers a candidate offset and does not change the Core timeline.
 
 ## Boundaries
 
 - Support independent sources and multiple synchronization groups; do not hard-code two sources as a Core limit.
-- Sources, tracks, synchronization relationships, and output scenes are separate concepts. `core` fixes their shape, the event timeline, HLS metadata reading, and a bounded replay buffer; the desktop application registers several sources in one session, selects picture and sound per scene, adjusts each level, aligns one source against another by hand, keeps a bounded history of a live source, cuts a recording out of it and plays and seeks that recording in the session; the web client plays several sources in a browser and switches picture and sound, and the browser extension hands one page address the user picked into the same session; voice separation exists only as an experiment outside the playback path, and automatic alignment exists only as a read-only probe; capture, mixing, automatic cross-source synchronization, replay windows as authorized seek ranges, and live separation are not implemented.
+- Sources, tracks, synchronization relationships, and output scenes are separate
+  concepts. `core` fixes their shape, the event timeline, HLS metadata reading,
+  and a bounded replay buffer. The desktop application registers several sources
+  in one session, selects picture and sound per scene, adjusts each level,
+  aligns one source against another by hand, keeps a bounded history of a live
+  source, cuts a recording out of it, and plays and seeks that recording in the
+  session. The web client plays several sources in a browser and switches
+  picture and sound, and the browser extension hands one page address into the
+  same session. Voice separation exists only as an experiment outside the
+  playback path, and automatic alignment exists only as a read-only probe.
+  Capture, mixing, automatic cross-source synchronization, a user-facing
+  live-to-replay entry, and live separation are not implemented.
 - Browser session access and media capabilities vary by platform. Web cannot assume access to Edge cookies or arbitrary third-party streams; the client states what it cannot do instead of imitating the desktop.
 - Keep the Go Core separate from the MyGo UI lifecycle. The desktop application uses MyGo's native playback; other media engines, audio inference, and transport protocols are undecided, and candidates are not installed dependencies.
 - `testplace/` stays untracked; formal documentation records stable, verifiable repository facts.
 
-The entry points for verification, what each check covers, and what only runs in a real window are in the [verification index](VERIFICATION.md). In short: the root module and `desktop/` are two Go modules, each with its own `go test ./...`; the desktop's playback, switching, replay and layout results are not unit-tested but measured by its scenario scripts in a real Windows window; the web client's real playback is checked in a browser (Chromium and Edge were verified; browsers that are not installed are recorded as not run); the extension's loading and one-time pairing are checked by hand in Edge with the extension loaded unpacked; the separation and alignment scripts are not Go modules, and their numbers live in `tools/separate/README.md` and `tools/align/README.md`.
+The [verification index](VERIFICATION.en.md) lists the check entry points,
+their coverage, and the checks that need a visible Windows window. The root
+module and `desktop/` are separate Go modules, each with its own
+`go test ./...`. Desktop playback, switching, replay and layout need a
+`-tags scenarios` build and a visible window. Real Web playback needs a browser,
+and the extension's active-tab grant needs a user action. The separation and
+alignment tools are not Go modules and have Python test suites.

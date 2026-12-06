@@ -116,7 +116,7 @@
         <li>Peek only floats a second picture for comparing by eye; it changes nothing in the session.</li>
         <li>Seeking stays inside what the browser has buffered; live HLS starts at the live edge.</li>
         <li>Browsers refuse sound before a click, so every source starts muted.</li>
-        <li>Media uses the token from the startup address in page memory. hls.js sends it as a request header; native HLS and MP4 requests add it only to local <code>/media/</code> addresses.</li>
+        <li>Media uses the token from the startup address in page memory. hls.js sends it as a request header (local HLS requires Media Source Extensions), and MP4 media elements add the query token only to local <code>/media/</code> addresses.</li>
       </ul>
     </details>
 

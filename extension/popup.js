@@ -19,6 +19,7 @@ let resolvedCandidate = null;
 let scanEpoch = 0;
 let pendingScan = null;
 let nextAddressID = 0;
+let restartedNotice = false;
 
 const browserLang = (navigator.language || (navigator.languages && navigator.languages[0]) || "").toLowerCase();
 const lang = browserLang ? (browserLang.startsWith("zh") ? "zh" : "en") : "zh";
@@ -296,12 +297,14 @@ function render(scanned) {
     notesList.append(element);
   }
 
-  if (sources.length) {
-    setStatus("");
-  } else if (live) {
-    setStatus(t("scanEmptyWithResolver"));
-  } else {
-    setStatus(t("scanEmpty"));
+  if (!restartedNotice) {
+    if (sources.length) {
+      setStatus("");
+    } else if (live) {
+      setStatus(t("scanEmptyWithResolver"));
+    } else {
+      setStatus(t("scanEmpty"));
+    }
   }
 }
 
@@ -418,6 +421,7 @@ resolveButton.addEventListener("click", () => {
 
 function start() {
   clearCandidates();
+  restartedNotice = false;
   const scan = { changedTabs: new Set(), activations: [] };
   pendingScan = scan;
   const epoch = pairEpoch;
@@ -427,6 +431,7 @@ function start() {
       setPairLine(t("pairedUnreachable"));
     } else if (reply?.restarted) {
       pairEpoch++;
+      restartedNotice = true;
       setPairLine(t("restarted"));
       setStatus(t("expired"), "bad");
     } else if (reply?.paired && reply.reachable) {
@@ -497,6 +502,7 @@ pairButton.addEventListener("click", () => {
     }
     code.value = "";
     pairEpoch++;
+    restartedNotice = false;
     setPairLine(t("pairedWith"));
     setStatus(t("pairedPick"), "ok");
   });

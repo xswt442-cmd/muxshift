@@ -238,7 +238,7 @@ function attachStream(player) {
     if (!window.Hls.isSupported()) {
       if (localMediaAddress(source.url)) {
         player.lastError = "local HLS playback requires Media Source Extensions";
-        log(`${source.id}: ${player.lastError}`, "bad");
+        log(`${source.id}: ${player.lastError}`, "error");
       } else if (player.video.canPlayType("application/vnd.apple.mpegurl")) {
         player.video.src = source.url;
         log(`${source.id}: using the browser's own HLS support`);
@@ -821,6 +821,9 @@ el.seek.addEventListener("pointerdown", () => {
   state.dragging = true;
 });
 el.seek.addEventListener("pointerup", () => {
+  state.dragging = false;
+});
+el.seek.addEventListener("pointercancel", () => {
   state.dragging = false;
 });
 el.seek.addEventListener("input", () => {

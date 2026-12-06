@@ -387,3 +387,32 @@ test("fatal hls.js errors stop scheduling retries at the limit", () => {
   assert.equal(timers.length, 4);
   assert.equal(timers[3].delay, 500);
 });
+
+test("seek pointercancel resets dragging state and unsupported local HLS logs error", () => {
+  const { hooks } = createAppHarness({
+    Hls: { isSupported: () => false },
+  });
+
+  hooks.elements.seek.dispatchEvent({ type: "pointerdown" });
+  assert.equal(hooks.state.dragging, true);
+  hooks.elements.seek.dispatchEvent({ type: "pointercancel" });
+  assert.equal(hooks.state.dragging, false);
+
+  const player = {
+    source: source("source-1", {
+      url: "http://127.0.0.1:8731/media/live.m3u8",
+      shown: true,
+    }),
+    video: new BrowserElement("video"),
+    hls: null,
+    lastError: "",
+    retries: 0,
+    retryTimer: null,
+  };
+  hooks.attachStream(player);
+  assert.equal(
+    player.lastError,
+    "local HLS playback requires Media Source Extensions",
+  );
+  assert.equal(hooks.elements.log.children[0].className, "error");
+});

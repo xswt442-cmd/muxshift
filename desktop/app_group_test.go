@@ -450,11 +450,13 @@ func bareState(t *testing.T) (*appState, *item) {
 		volume: 1,
 	}
 	a := &appState{
-		session: session,
-		scene:   scene.ID,
-		items:   []*item{it},
-		audible: make(map[core.TrackID]bool),
-		sync:    newSyncState(),
+		stageState: stageState{
+			session: session,
+			scene:   scene.ID,
+			items:   []*item{it},
+			audible: make(map[core.TrackID]bool),
+			sync:    newSyncState(),
+		},
 	}
 	return a, it
 }
@@ -1787,7 +1789,9 @@ func TestCancellingADecodeEndsTheChild(t *testing.T) {
 // closed, a comparison that was in flight cannot become part of its account, even
 // if its goroutine reaches the drawing thread later.
 func TestStoppingAProbeDropsItsResult(t *testing.T) {
-	app := &appState{sync: newSyncState()}
+	app := &appState{stageState: stageState{
+		sync: newSyncState(),
+	}}
 	ctx, cancel := context.WithCancel(context.Background())
 	app.probeRunning = true
 	app.probeAttempt = 4
@@ -1833,7 +1837,9 @@ func TestTheDecoderRecordIsClearedWhenItEnds(t *testing.T) {
 	decodeProgram = bin
 	t.Cleanup(func() { decodeProgram = old })
 
-	app := &appState{sync: newSyncState()}
+	app := &appState{stageState: stageState{
+		sync: newSyncState(),
+	}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -1877,7 +1883,9 @@ func TestAnEndedDecoderLeavesARunningOneRecorded(t *testing.T) {
 	decodeProgram = bin
 	t.Cleanup(func() { decodeProgram = old })
 
-	app := &appState{sync: newSyncState()}
+	app := &appState{stageState: stageState{
+		sync: newSyncState(),
+	}}
 	firstCtx, cancelFirst := context.WithCancel(context.Background())
 	defer cancelFirst()
 	firstDone := make(chan error, 1)
@@ -1938,7 +1946,9 @@ func TestAnEndedDecoderLeavesARunningOneRecorded(t *testing.T) {
 // TestShutdownCancelsTheComparisonInFlight checks that closing the session is
 // what cancels the decoder, not a separate button the user has to find.
 func TestShutdownCancelsTheComparisonInFlight(t *testing.T) {
-	app := &appState{sync: newSyncState()}
+	app := &appState{stageState: stageState{
+		sync: newSyncState(),
+	}}
 	ctx, cancel := context.WithCancel(context.Background())
 	app.probeRunning = true
 	app.probeAttempt = 1
@@ -2100,7 +2110,10 @@ func TestAnImpossibleFlagIsRefused(t *testing.T) {
 
 	oldRetention, oldMax, oldRecording := dvrRetention, dvrMaxBytes, dvrRecordingBytes
 	t.Cleanup(func() { dvrRetention, dvrMaxBytes, dvrRecordingBytes = oldRetention, oldMax, oldRecording })
-	a := &appState{budgetFlags: map[string]bool{"dvr-retention": true}, flagBudget: flags}
+	a := &appState{replayState: replayState{
+		budgetFlags: map[string]bool{"dvr-retention": true},
+		flagBudget:  flags,
+	}}
 	a.settings = fromFile
 	if err := a.resolveBudget(); err == nil {
 		t.Fatal("resolveBudget accepted a budget that cannot run")
@@ -2157,7 +2170,10 @@ func TestResolveBudgetReachesTheBuffer(t *testing.T) {
 	oldRetention, oldMax, oldRecording := dvrRetention, dvrMaxBytes, dvrRecordingBytes
 	t.Cleanup(func() { dvrRetention, dvrMaxBytes, dvrRecordingBytes = oldRetention, oldMax, oldRecording })
 
-	a := &appState{budgetFlags: map[string]bool{}, flagBudget: dvrBudget{RetentionSeconds: 60, RecordingBytes: 256 << 20}}
+	a := &appState{replayState: replayState{
+		budgetFlags: map[string]bool{},
+		flagBudget:  dvrBudget{RetentionSeconds: 60, RecordingBytes: 256 << 20},
+	}}
 	a.settings = defaultSettings()
 	a.settings.DVR = dvrBudget{RetentionSeconds: 180, MaxBytes: 0, RecordingBytes: 2 << 30}
 	if err := a.resolveBudget(); err != nil {
@@ -2199,13 +2215,21 @@ func TestApplyResolvesTheBudgetEvenWhenTheSaveFails(t *testing.T) {
 		t.Fatalf("make the save fail: %v", err)
 	}
 	a := &appState{
-		session:         session,
-		scene:           scene.ID,
-		settings:        defaultSettings(),
-		settingsPath:    blocked,
-		settingsTrusted: true,
-		budgetFlags:     map[string]bool{},
-		flagBudget:      dvrBudget{RetentionSeconds: 60, RecordingBytes: 256 << 20},
+		stageState: stageState{
+			session: session,
+			scene:   scene.ID,
+		},
+
+		settingsState: settingsState{
+			settings:        defaultSettings(),
+			settingsPath:    blocked,
+			settingsTrusted: true,
+		},
+
+		replayState: replayState{
+			budgetFlags: map[string]bool{},
+			flagBudget:  dvrBudget{RetentionSeconds: 60, RecordingBytes: 256 << 20},
+		},
 	}
 	a.settingsDraft = a.settings
 	a.settingsDraft.DVR = dvrBudget{RetentionSeconds: 120, MaxBytes: 0, RecordingBytes: 64 << 20}
@@ -2367,7 +2391,12 @@ func TestApplySettingsPushesVolumes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("scene: %v", err)
 		}
-		return &appState{session: session, scene: scene.ID, settings: defaultSettings()}
+		return &appState{stageState: stageState{
+			session: session,
+			scene:   scene.ID,
+		}, settingsState: settingsState{
+			settings: defaultSettings(),
+		}}
 	}
 	a := newState(t)
 	if got := a.volumeFor(0.5); got != 0.5 {
@@ -2394,7 +2423,9 @@ func TestApplySettingsPushesVolumes(t *testing.T) {
 // TestSettingsNudgeUsesStep keeps the inspector's buttons tied to the setting
 // instead of a hard-coded hundred milliseconds.
 func TestSettingsNudgeUsesStep(t *testing.T) {
-	a := &appState{settings: defaultSettings()}
+	a := &appState{settingsState: settingsState{
+		settings: defaultSettings(),
+	}}
 	if got := a.settingsNudge(-1); got != -100*time.Millisecond {
 		t.Fatalf("default nudge = %v, want -100ms", got)
 	}
@@ -2410,7 +2441,10 @@ func TestSettingsNudgeUsesStep(t *testing.T) {
 // one.
 func TestAnOlderSaveCannotReplaceANewerFile(t *testing.T) {
 	dir := t.TempDir()
-	app := &appState{settings: defaultSettings(), settingsPath: filepath.Join(dir, "settings.json")}
+	app := &appState{settingsState: settingsState{
+		settings:     defaultSettings(),
+		settingsPath: filepath.Join(dir, "settings.json"),
+	}}
 	newer := app.settings
 	newer.DefaultVolume = 0.8
 	older := app.settings
@@ -2681,7 +2715,9 @@ func TestValidateSourceMemoryRefusesWhatItCannotHonour(t *testing.T) {
 }
 
 func TestApplySourceMemoryInstallsTheRememberedSound(t *testing.T) {
-	app := &appState{settings: defaultSettings()}
+	app := &appState{settingsState: settingsState{
+		settings: defaultSettings(),
+	}}
 	app.settings.SourceMemory = sourceMemory{On: true, Entries: []sourceMemoryEntry{
 		{Address: "https://example.com/a.m3u8", Volume: 0.25, Muted: true},
 	}}
@@ -2708,7 +2744,10 @@ func TestApplySourceMemoryInstallsTheRememberedSound(t *testing.T) {
 
 func TestRememberSourceWritesOnlyForAHandAddedSource(t *testing.T) {
 	dir := t.TempDir()
-	app := &appState{settings: defaultSettings(), settingsPath: filepath.Join(dir, "settings.json")}
+	app := &appState{settingsState: settingsState{
+		settings:     defaultSettings(),
+		settingsPath: filepath.Join(dir, "settings.json"),
+	}}
 	app.settings.SourceMemory = sourceMemory{On: true, Remember: true}
 	app.settingsTrusted = true
 
@@ -2741,7 +2780,10 @@ func TestRememberSourceWritesOnlyForAHandAddedSource(t *testing.T) {
 
 func TestMemoryOffNeverWrites(t *testing.T) {
 	dir := t.TempDir()
-	app := &appState{settings: defaultSettings(), settingsPath: filepath.Join(dir, "settings.json")}
+	app := &appState{settingsState: settingsState{
+		settings:     defaultSettings(),
+		settingsPath: filepath.Join(dir, "settings.json"),
+	}}
 	// Remember is on while On is off: nothing is written, which is what the page
 	// says out loud.
 	app.settings.SourceMemory = sourceMemory{On: false, Remember: true}
@@ -2876,11 +2918,16 @@ func memoryFixture(t *testing.T) (*appState, *item, *mutePlayer) {
 	player := &mutePlayer{fakeSeekPlayer: &fakeSeekPlayer{}}
 	it := &item{uri: uri, source: source, video: video.ID, audio: sound.ID, volume: 1, player: player}
 	app := &appState{
-		session:  session,
-		scene:    scene.ID,
-		settings: defaultSettings(),
-		audible:  map[core.TrackID]bool{},
-		sync:     newSyncState(),
+		stageState: stageState{
+			session: session,
+			scene:   scene.ID,
+			audible: map[core.TrackID]bool{},
+			sync:    newSyncState(),
+		},
+
+		settingsState: settingsState{
+			settings: defaultSettings(),
+		},
 	}
 	app.items = []*item{it}
 	return app, it, player

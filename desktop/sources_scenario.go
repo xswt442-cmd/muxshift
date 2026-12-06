@@ -2941,7 +2941,7 @@ func swapBody(window *mygo.Window, a *appState, dir string) {
 	time.Sleep(2 * time.Second)
 	step(window, a, dir, scenario, "2-replay-later.png", "the same recording two seconds later", nil)
 	logf(scenario, "the picture moved: position %s -> %s (advanced=%v), %s",
-		sceneClock(first), sceneClock(positionOf(a, 0)), moved(first, positionOf(a, 0)), replayState(a, 0))
+		sceneClock(first), sceneClock(positionOf(a, 0)), moved(first, positionOf(a, 0)), scenarioReplayStatus(a, 0))
 
 	// 2. A player that cannot open a file changes nothing.
 	a.openReplay = func(path string) (*ui.VideoPlayer, error) {

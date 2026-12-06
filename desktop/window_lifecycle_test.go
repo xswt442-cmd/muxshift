@@ -24,7 +24,9 @@ func TestNeedsWakeSkipsLocalFiles(t *testing.T) {
 			t.Fatalf("needsWake(%q) = false, want a network source woken", address)
 		}
 	}
-	app := &appState{closeDone: make(chan struct{})}
+	app := &appState{playerLifecycle: playerLifecycle{
+		closeDone: make(chan struct{}),
+	}}
 	app.wakeNetworkPlayer("https://example.test/live", nil, func() bool {
 		t.Fatal("a missing player reached the wake task")
 		return false
@@ -60,9 +62,13 @@ func TestRunEveryStopsOnCloseDone(t *testing.T) {
 func TestControlsTimerIgnoresAnOlderQueuedCallback(t *testing.T) {
 	callbacks := make(chan func(), 2)
 	a := &appState{
-		closeDone: make(chan struct{}),
-		onMain: func(fn func()) {
-			callbacks <- fn
+		playerLifecycle: playerLifecycle{
+			closeDone: make(chan struct{}),
+		},
+		uiChrome: uiChrome{
+			onMain: func(fn func()) {
+				callbacks <- fn
+			},
 		},
 	}
 	oldRuns, newRuns := 0, 0
@@ -87,10 +93,16 @@ func TestControlsTimerIgnoresAnOlderQueuedCallback(t *testing.T) {
 func TestClosedAppDropsPickerAnswers(t *testing.T) {
 	frames := 0
 	a := &appState{
-		closed:      true,
-		pickingFile: true,
-		requestFrame: func() {
-			frames++
+		playerLifecycle: playerLifecycle{
+			closed: true,
+		},
+		uiChrome: uiChrome{
+			pickingFile: true,
+		},
+		replayState: replayState{
+			requestFrame: func() {
+				frames++
+			},
 		},
 	}
 	a.acceptPickedFile(filepath.Join(t.TempDir(), "clip.mp4"), errors.New("picker failed"))

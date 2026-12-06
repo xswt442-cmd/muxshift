@@ -123,7 +123,10 @@ func TestHandoffRandomFailureFailsClosed(t *testing.T) {
 }
 
 func TestHandoffImportRejectsClosedAppAndMalformedHost(t *testing.T) {
-	app := &appState{closed: true, closeDone: make(chan struct{})}
+	app := &appState{playerLifecycle: playerLifecycle{
+		closed:    true,
+		closeDone: make(chan struct{}),
+	}}
 	h := &handoffServer{
 		secret: strings.Repeat("test-token-", 4),
 		add:    app.handoffAdd,

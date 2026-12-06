@@ -89,14 +89,16 @@ func TestErrorRedactionAcrossPlayerBackgroundAndSync(t *testing.T) {
 		t.Fatal(sourceErr)
 	}
 	app := &appState{
-		session: session,
-		scene:   scene.ID,
-		sync:    newSyncState(),
-		items: []*item{{
-			source: stored,
-			video:  video.ID,
-			player: &errorTransportPlayer{err: err},
-		}},
+		stageState: stageState{
+			session: session,
+			scene:   scene.ID,
+			sync:    newSyncState(),
+			items: []*item{{
+				source: stored,
+				video:  video.ID,
+				player: &errorTransportPlayer{err: err},
+			}},
+		},
 	}
 	problems := app.pauseAll()
 	if len(problems) != 1 {

@@ -8,7 +8,12 @@ import (
 )
 
 func TestTopWorkspacePageKeepsSourcesUnderStage(t *testing.T) {
-	a := &appState{workspace: workspaceStage, dockUp: true, dockTab: 0, winW: 890}
+	a := &appState{uiChrome: uiChrome{
+		workspace: workspaceStage,
+		dockUp:    true,
+		dockTab:   0,
+		winW:      890,
+	}}
 	if got := a.currentWorkspacePage(); got != workspaceSources {
 		t.Fatalf("current page = %v, want Sources", got)
 	}
@@ -22,7 +27,9 @@ func TestTopWorkspacePageKeepsSourcesUnderStage(t *testing.T) {
 }
 
 func TestMixerChannelShowsLocalizedActiveSolo(t *testing.T) {
-	a := &appState{settings: settings{Language: languageZH}}
+	a := &appState{settingsState: settingsState{
+		settings: settings{Language: languageZH},
+	}}
 	it := &item{source: core.Source{ID: "source-1"}, audio: "track-1"}
 	if got := a.mixerChannelSoloLabel(it); got != "" {
 		t.Fatalf("solo label without active solo = %q", got)
@@ -34,7 +41,9 @@ func TestMixerChannelShowsLocalizedActiveSolo(t *testing.T) {
 }
 
 func TestImportFailureCauseIsLocalizedAndConcise(t *testing.T) {
-	a := &appState{settings: settings{Language: languageEN}}
+	a := &appState{settingsState: settingsState{
+		settings: settings{Language: languageEN},
+	}}
 	if got := a.importFailureCause(errors.New("open media: connection timed out")); got != "The source could not be reached." {
 		t.Fatalf("English cause = %q", got)
 	}
@@ -45,7 +54,9 @@ func TestImportFailureCauseIsLocalizedAndConcise(t *testing.T) {
 }
 
 func TestImportFailureCauseLocalizesHTTP404WithMediaPath(t *testing.T) {
-	a := &appState{settings: settings{Language: languageZH}}
+	a := &appState{settingsState: settingsState{
+		settings: settings{Language: languageZH},
+	}}
 	err := errors.New("high-1.mp4 answered 404 Not Found")
 	if got := a.importFailureCause(err); got != "找不到此文件或地址。" {
 		t.Fatalf("Chinese HTTP 404 cause = %q", got)

@@ -21,10 +21,12 @@ func newBenchApp(n int) *appState {
 		panic(err)
 	}
 	app := &appState{
-		session: sess,
-		scene:   scene.ID,
-		sync:    newSyncState(),
-		audible: make(map[core.TrackID]bool),
+		stageState: stageState{
+			session: sess,
+			scene:   scene.ID,
+			sync:    newSyncState(),
+			audible: make(map[core.TrackID]bool),
+		},
 	}
 	for i := 0; i < n; i++ {
 		src, err := sess.AddSource(fmt.Sprintf("https://example.test/v/%d/index.m3u8", i))

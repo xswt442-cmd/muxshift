@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -178,4 +179,113 @@ func memoryDigest(m sourceMemory) string {
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:])[:8]
+}
+
+// applySourceMemory installs a remembered level and mute on a source. It reads
+// only when memory is on: with the switch off the file's entries stay as they
+// are and are not used, which is what "inactive" on the settings page means.
+func (a *appState) applySourceMemory(it *item) {
+	memory := a.settings.SourceMemory
+	if !memory.On {
+		return
+	}
+	identity := identityOf(it.uri)
+	if identity == "" {
+		return
+	}
+	volume, muted, ok := memory.lookup(identity)
+	if !ok {
+		return
+	}
+	it.volume = volume
+	if muted {
+		// The source's own mute, not the unaligned protection: that one is
+		// decided by the timeline and the Allow button on every start.
+		it.muted = true
+	}
+	// A source that is already in the scene carries its level there, and that
+	// is the number the player is handed: setting the item's copy alone would
+	// show 25% on the card while the output kept playing at the scene's 100%.
+	if a.session != nil {
+		if level, routed := a.sceneLevel(it); routed && level.Volume != volume {
+			if _, err := a.session.SetSceneAudio(a.scene, it.audio, volume, level.Muted); err != nil {
+				log.Printf("source memory: %s stays at the scene's level: %v", identityDigest(identity), err)
+			}
+		}
+		a.apply()
+	}
+	log.Printf("source memory: %s comes back at %.0f%%%s", identityDigest(identity), volume*100, muteWord(muted))
+}
+
+// muteWord is the tail of the log line above, so a remembered mute is visible
+// without looking at the page.
+func muteWord(muted bool) string {
+	if muted {
+		return ", muted"
+	}
+	return ""
+}
+
+// noteSourcePreference remembers the sound of a source without blocking the
+// drawing thread that just moved a slider: the in-memory set is made here, on
+// the thread that owns it, and only the write is handed to a goroutine.
+func (a *appState) noteSourcePreference(it *item) {
+	a.rememberSource(it)
+}
+
+// rememberSource records the level and mute now in force for the source's
+// address. It is the only write path, so the four refusals live here: memory
+// off, remembering off, a source started from the command line, and an address
+// that cannot be an identity. It runs on the drawing thread: a.settings is
+// read by every frame, so a background goroutine must not change it.
+func (a *appState) rememberSource(it *item) {
+	memory := a.settings.SourceMemory
+	if !memory.On || !memory.Remember {
+		return
+	}
+	// A start that could not read the settings file must not write it: the file
+	// may be holding a configuration this start never applied, and replacing it
+	// with the in-memory defaults would lose it. The same rule already protects
+	// the workspace save.
+	if !a.settingsTrusted {
+		log.Printf("source memory: not saved, the settings file was not loaded")
+		return
+	}
+	if it.origin == originCommandLine {
+		return
+	}
+	identity := identityOf(it.uri)
+	if identity == "" {
+		return
+	}
+	// The applied settings own the copy that will be saved; the draft is left
+	// alone so a page someone is editing is not rewritten underneath them.
+	next := cloneSettings(a.settings)
+	changed, refusal := next.SourceMemory.set(identity, it.volume, it.muted)
+	if refusal != "" {
+		log.Printf("source memory: %s", refusal)
+		return
+	}
+	if !changed {
+		return
+	}
+	a.settings = next
+	// The write gets its own copy: by the time it runs, a newer set or an
+	// Apply may already have replaced a.settings. The ticket is taken here, on
+	// the thread that made the snapshot, so a write that starts late still
+	// knows it is older than one that already landed.
+	saved := cloneSettings(next)
+	ticket := a.saveTicket()
+	digest, volume, muted := identityDigest(identity), it.volume, it.muted
+	go func() {
+		if err := a.saveSettingsSerialized(saved, ticket); err != nil {
+			log.Printf("source memory: could not save %s: %v", digest, err)
+			a.noteBackgroundFailure("saving a source's remembered sound", err)
+			return
+		}
+		// The flag the page reads is owned by the drawing thread like the rest
+		// of the state; setting it here would be a write from a goroutine.
+		a.settingsSaved.Store(true)
+		log.Printf("source memory: remembered %s at %.0f%%%s", digest, volume*100, muteWord(muted))
+	}()
 }

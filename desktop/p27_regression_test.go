@@ -76,7 +76,9 @@ func TestSettingsRejectsNonDecimalBudgetAndNaN(t *testing.T) {
 }
 
 func TestNavigateWorkspaceMixerWithNilDockHiddenAndHiddenSources(t *testing.T) {
-	a := &appState{winW: 640}
+	a := &appState{uiChrome: uiChrome{
+		winW: 640,
+	}}
 	a.navigateWorkspace(workspaceMixer)
 	if a.dockTab != 1 || !a.dockUp {
 		t.Fatalf("mixer did not open with all panels available: tab %d", a.dockTab)
@@ -203,7 +205,9 @@ func TestAlignFailureRedactsSignedURL(t *testing.T) {
 }
 
 func TestSnapshotEntryReadsVideoOnlyShift(t *testing.T) {
-	a := &appState{sync: newSyncState()}
+	a := &appState{stageState: stageState{
+		sync: newSyncState(),
+	}}
 	it := &item{video: "track-video"}
 	if err := a.sync.timeline.SetShift(it.video, 2*time.Second); err != nil {
 		t.Fatal(err)

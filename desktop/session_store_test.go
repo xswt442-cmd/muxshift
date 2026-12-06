@@ -53,17 +53,19 @@ func newStoreFixture(t *testing.T) (*appState, core.SceneID, core.SourceID) {
 		t.Fatalf("read source: %v", err)
 	}
 	app := &appState{
-		session: session,
-		scene:   scene.ID,
-		items: []*item{{
-			uri:    src.URI,
-			source: storedSrc,
-			video:  video.ID,
-			audio:  audio.ID,
-			volume: 0.35,
-			muted:  true,
-			shown:  true,
-		}},
+		stageState: stageState{
+			session: session,
+			scene:   scene.ID,
+			items: []*item{{
+				uri:    src.URI,
+				source: storedSrc,
+				video:  video.ID,
+				audio:  audio.ID,
+				volume: 0.35,
+				muted:  true,
+				shown:  true,
+			}},
+		},
 	}
 	return app, scene.ID, src.ID
 }
@@ -166,12 +168,14 @@ func TestSessionStoreAllowsOnlyOneWriter(t *testing.T) {
 }
 
 func TestDeletingPendingSourceKeepsRemainingSyncTracks(t *testing.T) {
-	a := &appState{pendingSyncGroups: []storedSyncGroup{{
-		Reference: storedTrackRef{Source: "a", Kind: "audio"},
-		Tracks: []storedTrackRef{
-			{Source: "a", Kind: "audio"}, {Source: "b", Kind: "audio"}, {Source: "c", Kind: "video"},
-		},
-	}}}
+	a := &appState{settingsState: settingsState{
+		pendingSyncGroups: []storedSyncGroup{{
+			Reference: storedTrackRef{Source: "a", Kind: "audio"},
+			Tracks: []storedTrackRef{
+				{Source: "a", Kind: "audio"}, {Source: "b", Kind: "audio"}, {Source: "c", Kind: "video"},
+			},
+		}},
+	}}
 	a.forgetPendingSource("a")
 	if len(a.pendingSyncGroups) != 1 {
 		t.Fatalf("pending sync groups: %+v", a.pendingSyncGroups)
@@ -698,13 +702,18 @@ func TestSessionStorePreservesLayoutStageEditsAndSync(t *testing.T) {
 	}
 	restoredSource, _ := session.Source(source.ID)
 	restored := &appState{
-		session:            session,
-		items:              []*item{{persistentID: "source-a", source: restoredSource, video: video.ID, audio: audio.ID}},
-		sync:               newSyncState(),
-		pendingStageEdits:  snap.StageEdits,
-		pendingSyncGroups:  snap.SyncGroups,
-		pendingShifts:      snap.Shifts,
-		persistentSceneIDs: map[string]core.SceneID{string(sceneID): scene.ID},
+		stageState: stageState{
+			session: session,
+			items:   []*item{{persistentID: "source-a", source: restoredSource, video: video.ID, audio: audio.ID}},
+			sync:    newSyncState(),
+		},
+
+		settingsState: settingsState{
+			pendingStageEdits:  snap.StageEdits,
+			pendingSyncGroups:  snap.SyncGroups,
+			pendingShifts:      snap.Shifts,
+			persistentSceneIDs: map[string]core.SceneID{string(sceneID): scene.ID},
+		},
 	}
 	restored.restorePersistentMetadata(restored.persistentSceneIDs)
 	if restored.layout != layoutFocus {

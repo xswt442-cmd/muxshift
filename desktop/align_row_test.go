@@ -9,7 +9,11 @@ import (
 )
 
 func TestAlignmentRowFollowsCurrentReferenceAndPlayerGeneration(t *testing.T) {
-	app := &appState{scene: "stage", syncRef: "reference"}
+	app := &appState{stageState: stageState{
+		scene: "stage",
+	}, uiChrome: uiChrome{
+		syncRef: "reference",
+	}}
 	ref := &item{source: core.Source{ID: "reference"}, generation: 1}
 	target := &item{source: core.Source{ID: "target"}, generation: 2}
 	app.items = []*item{ref, target}
@@ -33,7 +37,12 @@ func TestAlignmentRowFollowsCurrentReferenceAndPlayerGeneration(t *testing.T) {
 }
 
 func TestAlignmentRowHidesSuggestionAfterTargetOffsetChanges(t *testing.T) {
-	app := &appState{scene: "stage", syncRef: "reference", sync: newSyncState()}
+	app := &appState{stageState: stageState{
+		scene: "stage",
+		sync:  newSyncState(),
+	}, uiChrome: uiChrome{
+		syncRef: "reference",
+	}}
 	ref := &item{source: core.Source{ID: "reference"}, generation: 1}
 	target := &item{source: core.Source{ID: "target"}, generation: 2}
 	app.items = []*item{ref, target}

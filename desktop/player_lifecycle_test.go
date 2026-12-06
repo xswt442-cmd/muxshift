@@ -70,7 +70,11 @@ func TestShutdownInterruptsInFlightRetirement(t *testing.T) {
 func TestWatchFirstOpenExitsOnCloseDone(t *testing.T) {
 	closed := make(chan struct{})
 	requested := make(chan struct{}, 1)
-	app := &appState{closeDone: closed, onMain: func(func()) { requested <- struct{}{} }}
+	app := &appState{playerLifecycle: playerLifecycle{
+		closeDone: closed,
+	}, uiChrome: uiChrome{
+		onMain: func(func()) { requested <- struct{}{} },
+	}}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -324,8 +328,12 @@ func TestWorkspaceRemembersWorkbenchBoundsWhenQuittingViewingMode(t *testing.T) 
 	workbench := mygo.Rectangle{X: 50, Y: 80, Width: 1190, Height: 720}
 	for _, mode := range []viewingMode{viewCompact, viewFullscreen} {
 		a := &appState{
-			viewing: mode, savedForViewing: viewingSaved{saved: true, bounds: workbench},
-			dock: paneOpen, dockUp: false,
+			uiChrome: uiChrome{
+				viewing:         mode,
+				savedForViewing: viewingSaved{saved: true, bounds: workbench},
+				dock:            paneOpen,
+				dockUp:          false,
+			},
 		}
 		got := a.workspaceFromWindow(&mygo.Window{}, true)
 		if got.X != workbench.X || got.Y != workbench.Y || got.Width != workbench.Width || got.Height != workbench.Height {

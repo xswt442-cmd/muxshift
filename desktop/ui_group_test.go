@@ -189,11 +189,16 @@ func mixerFixture(t *testing.T) *appState {
 		t.Fatalf("scene: %v", err)
 	}
 	app := &appState{
-		session:  session,
-		scene:    scene.ID,
-		settings: defaultSettings(),
-		audible:  map[core.TrackID]bool{},
-		sync:     newSyncState(),
+		stageState: stageState{
+			session: session,
+			scene:   scene.ID,
+			audible: map[core.TrackID]bool{},
+			sync:    newSyncState(),
+		},
+
+		settingsState: settingsState{
+			settings: defaultSettings(),
+		},
 	}
 	app.settings.MuteUnaligned = false
 	for i, uri := range []string{"a.m3u8", "b.m3u8"} {
@@ -960,7 +965,9 @@ func overlap(a, b slotRect) bool {
 
 func timelineViewApp(t *testing.T, tracks ...core.TrackID) *appState {
 	t.Helper()
-	app := &appState{sync: newSyncState()}
+	app := &appState{stageState: stageState{
+		sync: newSyncState(),
+	}}
 	for index, track := range tracks {
 		app.items = append(app.items, &item{
 			source: core.Source{ID: core.SourceID("source-" + string(rune('1'+index)))},
@@ -1077,7 +1084,10 @@ func TestTheReferenceComesFromTheSyncGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &appState{session: session, sync: newSyncState()}
+	app := &appState{stageState: stageState{
+		session: session,
+		sync:    newSyncState(),
+	}}
 	app.sync.group = group.ID
 	app.items = []*item{
 		{source: first, uri: "a.m3u8", video: firstTrack.ID},
@@ -1127,7 +1137,10 @@ func TestAnAudioReferenceLabelsItsOwnRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &appState{session: session, sync: newSyncState()}
+	app := &appState{stageState: stageState{
+		session: session,
+		sync:    newSyncState(),
+	}}
 	app.sync.group = group.ID
 	app.items = []*item{
 		{source: mixedSource, uri: "a.m3u8", video: picture.ID, audio: sound.ID},
@@ -1178,10 +1191,12 @@ func (f *fakeWindow) SetAlwaysOnTop(v bool) {
 
 func newViewingAppState() *appState {
 	return &appState{
-		workspace: workspaceStage,
-		rail:      paneAuto,
-		inspector: paneAuto,
-		dock:      paneAuto,
+		uiChrome: uiChrome{
+			workspace: workspaceStage,
+			rail:      paneAuto,
+			inspector: paneAuto,
+			dock:      paneAuto,
+		},
 	}
 }
 

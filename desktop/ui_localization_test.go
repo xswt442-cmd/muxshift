@@ -7,7 +7,9 @@ import (
 )
 
 func TestP4CommandPromptsAreBilingualAndErrorsStayVisible(t *testing.T) {
-	app := &appState{settings: settings{Language: languageZH}}
+	app := &appState{settingsState: settingsState{
+		settings: settings{Language: languageZH},
+	}}
 	result := app.runCommand(command{Kind: commandAdd})
 	if result.Err == nil {
 		t.Fatal("an empty import address was accepted")
@@ -33,7 +35,9 @@ func TestP4CommandPromptsAreBilingualAndErrorsStayVisible(t *testing.T) {
 }
 
 func TestP4ReplayPromptsAreBilingual(t *testing.T) {
-	app := &appState{settings: settings{Language: languageZH}}
+	app := &appState{settingsState: settingsState{
+		settings: settings{Language: languageZH},
+	}}
 	if _, _, err := app.replayWindowForEntry(); err == nil || err.Error() != "会话里还没有来源" {
 		t.Fatalf("Chinese empty-window error = %v", err)
 	}
@@ -53,18 +57,22 @@ func TestP4ReplayPromptsAreBilingual(t *testing.T) {
 
 func TestP4ReplayNoticeIsLocalizedWithoutHidingTheReason(t *testing.T) {
 	app := &appState{
-		settings: settings{Language: languageZH},
-		notice: replayReport{
-			ID:     7,
-			Event:  5 * time.Second,
-			Phase:  replayRolledBack,
-			Reason: "the player moved",
-			Sources: []replayReportSource{{
-				Source:    "source-1",
-				Requested: time.Second,
-				Reported:  time.Second,
-				Settled:   true,
-			}},
+		settingsState: settingsState{
+			settings: settings{Language: languageZH},
+		},
+		replayState: replayState{
+			notice: replayReport{
+				ID:     7,
+				Event:  5 * time.Second,
+				Phase:  replayRolledBack,
+				Reason: "the player moved",
+				Sources: []replayReportSource{{
+					Source:    "source-1",
+					Requested: time.Second,
+					Reported:  time.Second,
+					Settled:   true,
+				}},
+			},
 		},
 	}
 	lines := strings.Join(app.noticeLines(), "\n")
@@ -117,9 +125,13 @@ func TestP4DVRDiagnosticsAreLocalized(t *testing.T) {
 	buffer, _ := fixtureBuffer(t)
 	runner := &dvrRunner{buffer: buffer}
 	app := &appState{
-		settings:   settings{Language: languageZH},
-		budget:     builtinDVRBudget(),
-		budgetFrom: "the built-in defaults",
+		settingsState: settingsState{
+			settings: settings{Language: languageZH},
+		},
+		replayState: replayState{
+			budget:     builtinDVRBudget(),
+			budgetFrom: "the built-in defaults",
+		},
 	}
 
 	usage := runner.usageLineFor(app, "fixture/index.m3u8")
@@ -149,7 +161,9 @@ func TestP4DVRDiagnosticsAreLocalized(t *testing.T) {
 }
 
 func TestP4HandoffCodeLineIsLocalized(t *testing.T) {
-	app := &appState{settings: settings{Language: languageZH}}
+	app := &appState{settingsState: settingsState{
+		settings: settings{Language: languageZH},
+	}}
 	server := &handoffServer{
 		addr:      "127.0.0.1:8731",
 		code:      "123456",

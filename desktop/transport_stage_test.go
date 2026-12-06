@@ -37,7 +37,11 @@ func TestStageTransportUsesStageMembersAndConditionallyAddsSyncGroup(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &appState{session: session, scene: scene.ID, sync: newSyncState()}
+	app := &appState{stageState: stageState{
+		session: session,
+		scene:   scene.ID,
+		sync:    newSyncState(),
+	}}
 	players := make([]*stageTransportPlayer, 3)
 	for i, name := range []string{"stage-group", "stage-independent", "off-stage-group"} {
 		source, err := session.AddSource("https://example.test/" + name + ".m3u8")

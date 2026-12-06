@@ -22,7 +22,9 @@ func TestExtensionFolderIsTheOneBesideTheBinary(t *testing.T) {
 	root := t.TempDir()
 	want := filepath.Join(root, "extension")
 	writeExtension(t, want)
-	a := &appState{exeDir: root}
+	a := &appState{uiChrome: uiChrome{
+		exeDir: root,
+	}}
 	got, err := a.extensionFolder()
 	if err != nil {
 		t.Fatalf("resolving the extension folder: %v", err)
@@ -37,7 +39,9 @@ func TestExtensionFolderFallsBackToTheCheckoutRoot(t *testing.T) {
 	want := filepath.Join(root, "extension")
 	writeExtension(t, want)
 	// A checkout runs desktop\desktop.exe with extension\ at the repository root.
-	a := &appState{exeDir: filepath.Join(root, "desktop")}
+	a := &appState{uiChrome: uiChrome{
+		exeDir: filepath.Join(root, "desktop"),
+	}}
 	got, err := a.extensionFolder()
 	if err != nil {
 		t.Fatalf("resolving the extension folder one level up: %v", err)
@@ -52,7 +56,9 @@ func TestExtensionFolderWithoutAManifestIsReported(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "extension"), 0o755); err != nil {
 		t.Fatalf("create the directory: %v", err)
 	}
-	a := &appState{exeDir: root}
+	a := &appState{uiChrome: uiChrome{
+		exeDir: root,
+	}}
 	if dir, err := a.extensionFolder(); err == nil {
 		t.Fatalf("a folder without manifest.json was accepted as %q", dir)
 	}
@@ -63,9 +69,12 @@ func TestOpenExtensionCommandAsksTheShellForTheFolder(t *testing.T) {
 	want := filepath.Join(root, "extension")
 	writeExtension(t, want)
 	var opened []string
-	a := &appState{exeDir: root, openFolder: func(dir string) error {
-		opened = append(opened, dir)
-		return nil
+	a := &appState{uiChrome: uiChrome{
+		exeDir: root,
+		openFolder: func(dir string) error {
+			opened = append(opened, dir)
+			return nil
+		},
 	}}
 	result := a.runCommand(command{Kind: commandOpenExtension})
 	if result.Err != nil {
@@ -81,9 +90,12 @@ func TestOpenExtensionCommandAsksTheShellForTheFolder(t *testing.T) {
 
 func TestOpenExtensionCommandRefusesWhenThereIsNoFolder(t *testing.T) {
 	opened := false
-	a := &appState{exeDir: t.TempDir(), openFolder: func(string) error {
-		opened = true
-		return nil
+	a := &appState{uiChrome: uiChrome{
+		exeDir: t.TempDir(),
+		openFolder: func(string) error {
+			opened = true
+			return nil
+		},
 	}}
 	result := a.runCommand(command{Kind: commandOpenExtension})
 	if result.Err == nil {

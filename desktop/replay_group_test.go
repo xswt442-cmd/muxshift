@@ -190,7 +190,9 @@ func TestShowingTheReportChangesNothing(t *testing.T) {
 // alignApp is a session as a finished probe saw it: two sources present with the
 // generation the probe recorded, and the target's offset where it was.
 func alignApp() *appState {
-	app := &appState{sync: newSyncState()}
+	app := &appState{stageState: stageState{
+		sync: newSyncState(),
+	}}
 	app.items = []*item{
 		{source: core.Source{ID: "source-1"}},
 		{source: core.Source{ID: "source-2"}},
@@ -1001,7 +1003,10 @@ func TestACleanupThatKeptAFileSaysWhy(t *testing.T) {
 // TestTheBudgetLineIsStatedAsALimit keeps the page from presenting a limit as if
 // it were the current usage.
 func TestTheBudgetLineIsStatedAsALimit(t *testing.T) {
-	a := &appState{budget: builtinDVRBudget(), budgetFrom: "the built-in defaults"}
+	a := &appState{replayState: replayState{
+		budget:     builtinDVRBudget(),
+		budgetFrom: "the built-in defaults",
+	}}
 	line := a.budgetLine()
 	if !strings.Contains(line, "keeps 60s") {
 		t.Fatalf("line = %q, want the retention it states", line)
@@ -1156,7 +1161,9 @@ func TestReplayEventTimeRefusesWhatItCannotProve(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			a := &appState{sync: newSyncState()}
+			a := &appState{stageState: stageState{
+				sync: newSyncState(),
+			}}
 			_, err := a.replayEventTime(&tc.it, 0)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want an error containing %q", err, tc.want)
@@ -1167,7 +1174,9 @@ func TestReplayEventTimeRefusesWhatItCannotProve(t *testing.T) {
 	// A track that exists but has no confirmed offset is refused, not treated as
 	// an offset of zero.
 	it := item{uri: "http://example.invalid/live.m3u8", replay: &recording, replayAnchor: &anchor, video: "track-1"}
-	a := &appState{sync: newSyncState()}
+	a := &appState{stageState: stageState{
+		sync: newSyncState(),
+	}}
 	if _, err := a.replayEventTime(&it, time.Second); !errors.Is(err, core.ErrNotAligned) {
 		t.Fatalf("an unaligned track gave %v, want ErrNotAligned", err)
 	}
@@ -1341,7 +1350,9 @@ func replayFixture(track core.TrackID, instance string, media time.Duration) *it
 func TestOneEventTimeHoldsAcrossContainerStarts(t *testing.T) {
 	first := replayFixture("track-1", "buf-a", 1466667*time.Microsecond)
 	second := replayFixture("track-2", "buf-b", 5466667*time.Microsecond)
-	a := &appState{sync: newSyncState()}
+	a := &appState{stageState: stageState{
+		sync: newSyncState(),
+	}}
 	// The content is the same, so both tracks are confirmed at offset zero; only
 	// the containers differ.
 	for _, track := range []core.TrackID{"track-1", "track-2"} {
@@ -1388,7 +1399,9 @@ func TestContentTimeCountsFromTheBufferStart(t *testing.T) {
 	it.replay.EndBufferTime = 40 * time.Second
 	it.replayAnchor.BufferStart = 20 * time.Second
 	it.replayAnchor.Interval = dvr.Range{Start: 20 * time.Second, End: 40 * time.Second}
-	a := &appState{sync: newSyncState()}
+	a := &appState{stageState: stageState{
+		sync: newSyncState(),
+	}}
 	if err := a.sync.timeline.SetShift("track-1", 0); err != nil {
 		t.Fatalf("confirming the track: %v", err)
 	}
@@ -1842,7 +1855,10 @@ func TestTheSeekFieldReadsSeconds(t *testing.T) {
 // window or the field is even read: a disabled button is a courtesy, not the
 // only guard.
 func TestTheEntryRefusesWhileAReplayIsPreparing(t *testing.T) {
-	a := &appState{seek: &seekTxn{}, seekText: "0"}
+	a := &appState{replayState: replayState{
+		seek:     &seekTxn{},
+		seekText: "0",
+	}}
 	got := a.requestReplaySeek()
 	if !strings.Contains(got, "already being prepared") {
 		t.Fatalf("a second request was not refused: %q", got)
@@ -1852,7 +1868,9 @@ func TestTheEntryRefusesWhileAReplayIsPreparing(t *testing.T) {
 // A source that is not buffering cannot take part, and the entry says so
 // instead of offering a window that only some sources could honour.
 func TestTheEntryNamesTheSourceThatCannotTakePart(t *testing.T) {
-	a := &appState{items: []*item{{}}}
+	a := &appState{stageState: stageState{
+		items: []*item{{}},
+	}}
 	got := a.requestReplaySeek()
 	if !strings.Contains(got, "is not buffering") {
 		t.Fatalf("the entry should name what is missing: %q", got)
@@ -3625,7 +3643,11 @@ func TestEnteringReplayIsNotWiredIntoTheProduct(t *testing.T) {
 // a transaction behind. This pins the observable half of that rule — the refusal
 // is a sentence, and nothing started.
 func TestARefusedSeekStartsNothing(t *testing.T) {
-	a := &appState{items: []*item{{}}, seekText: "0"}
+	a := &appState{stageState: stageState{
+		items: []*item{{}},
+	}, replayState: replayState{
+		seekText: "0",
+	}}
 	note := a.requestReplaySeek()
 	if note == "" {
 		t.Fatal("a refused request produced no sentence")
@@ -3648,7 +3670,9 @@ func TestZeroIsNotADefaultTarget(t *testing.T) {
 	if _, err := (&appState{}).planReplayEntry(nil, 0, true); err == nil {
 		t.Fatal("planning an entry with no sources succeeded")
 	}
-	if _, err := (&appState{items: []*item{{}}}).planReplayEntry([]*item{{}}, 0, false); err == nil {
+	if _, err := (&appState{stageState: stageState{
+		items: []*item{{}},
+	}}).planReplayEntry([]*item{{}}, 0, false); err == nil {
 		t.Fatal("planning an entry with no buffer succeeded")
 	}
 }
@@ -3721,7 +3745,9 @@ func TestShutdownDoesNotAbortACommittedTransaction(t *testing.T) {
 	// The commit owns the installed players. A shutdown that waited for its
 	// final cleanup would block the drawing thread the cleanup needs.
 	txn := &seekTxn{committed: true}
-	app := &appState{seek: txn}
+	app := &appState{replayState: replayState{
+		seek: txn,
+	}}
 	if !app.shutdownReplayTxn() {
 		t.Fatal("a committed transaction was reported as unfinished")
 	}

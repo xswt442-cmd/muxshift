@@ -118,6 +118,13 @@ func Probe(ctx context.Context, rawURL string, opts Options) (Stream, error) {
 
 	select {
 	case <-state.ready:
+		// The HLS client reads an entire segment or part before decoding it.
+		// Honor a size limit hit during startup without waiting for later polls.
+		select {
+		case <-responseTooLarge:
+			return Stream{}, fmt.Errorf("%w: %s", ErrResponseTooLarge, StripAddress(endpoint.String()))
+		default:
+		}
 	case <-responseTooLarge:
 		return Stream{}, fmt.Errorf("%w: %s", ErrResponseTooLarge, StripAddress(endpoint.String()))
 	case err := <-settled:
@@ -272,11 +279,16 @@ func (t *limitBodyRoundTripper) RoundTrip(req *http.Request) (*http.Response, er
 		return nil, err
 	}
 	if resp.Body != nil {
-		resp.Body = &limitedReadCloser{
+		body := &limitedReadCloser{
 			body:             resp.Body,
 			remaining:        t.limit,
 			responseTooLarge: t.responseTooLarge,
 		}
+		if resp.ContentLength > t.limit {
+			_ = body.Close()
+			return nil, body.reportOverflow()
+		}
+		resp.Body = body
 	}
 	return resp, nil
 }

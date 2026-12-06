@@ -81,7 +81,7 @@ An import reads in the background and can be cancelled. A failure leaves a notic
 The window can also use a web page as the control surface inside the same window: the native video element sits on top, a MyGo web view below, and the page calls bound methods such as `Panel.Show` through `mygo.call`, which land in that same command entry point. This path has clear costs: the frontend and its bindings must be registered before `mygo.App.Run`, the field names the page sees depend on the lower-case JSON tags of the bound value, the page does not size itself to its element, and `CapturePage` cannot see the web view because the system view sits below the drawn content. The shell therefore keeps a native picture and an optional web control surface; the page consumes commands and snapshots, and the native path remains the working fallback.
 
 
-One component creates, shows, hides, and closes players. After it detaches a player, it waits for three more frames before queuing the close. The window closes at most one queued player between frames. MyGo closes native players synchronously on the UI thread and each recording lease is released in the background after the corresponding player closes. A suspended window defers queued closes until it draws again or shuts down. On exit, the native window detaches its renderer before the app closes the remaining players and waits for outstanding lease releases. Asynchronous first-frame work stops when its generation no longer matches. During a reload, the old player keeps drawing and supplying sound until the new player is ready. Keeping a video element on the stage lets the new player deliver its first frame.
+One component creates, shows, hides, and closes players. After it detaches a player, it waits for three more frames before queuing the close. The window closes at most one queued player between frames. MyGo closes native players synchronously on the UI thread and each recording lease is released in the background after the corresponding player closes. On exit, the native window detaches its renderer before the app closes the remaining players and waits for outstanding lease releases. Asynchronous first-frame work stops when its generation no longer matches. During a reload, the old player keeps drawing and supplying sound until the new player is ready. Keeping a video element on the stage lets the new player deliver its first frame.
 
 The handover has an explicit failure edge. When the new player shows no picture before the timeout, the old player keeps drawing and keeps playing, the replacement that never started is the one that gets closed, and the source line reports why; a player is released only once a replacement has a picture. Every handover is bound to the instance generation, so a burst of reloads leaves the last one owning the source, the handover object moves with the generation, and no player is closed twice or closed by an older task.
 
@@ -374,7 +374,9 @@ separate `X-MuxShift-Bridge` header for `/api/import`. `/api/session`,
 `/api/scene` and `/media/` require the page token. Cookies are not credentials.
 
 A page mutation must send JSON and an `Origin` matching the request's scheme
-and host. The Native Host sends its bridge token in `X-MuxShift-Bridge`. Every request must name a loopback `Host`, and responses
+and host. The legacy Native Host lives in `extension/host/`, requires a separate
+build and browser registration before use, and sends its bridge token in
+`X-MuxShift-Bridge`. Every request must name a loopback `Host`, and responses
 carry no CORS header. `/media/` accepts only `.m3u8`, `.ts`, `.m4s` and `.mp4`,
 sends the matching content type and `X-Content-Type-Options: nosniff`, and uses
 `os.OpenRoot` so `..`, symbolic links and junctions cannot escape

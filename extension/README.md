@@ -72,9 +72,10 @@ addresses and files; the popup says so instead of pretending.
 ## Extension ID
 
 `manifest.json` carries a `key`, so the ID is fixed whatever directory the
-extension is loaded from: `agacmebmmcbkclbblmekgdkfcehehccl`. This version does
-not use a native host, so nothing else depends on that ID; it is kept so a
-profile that already trusts the extension keeps the same identity.
+extension is loaded from: `agacmebmmcbkclbblmekgdkfcehehccl`. The desktop
+handoff listener checks this fixed extension ID on requests carrying an
+`Origin` header, and a profile that already trusts the extension keeps the
+same identity.
 
 ## Pairing, once per window
 

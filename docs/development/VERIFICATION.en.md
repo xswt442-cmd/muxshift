@@ -64,9 +64,10 @@ extension address classification, and detection of a desktop restart through
 the pairing health response.
 
 The Python suites synthesize their own WAV and fingerprint inputs and need
-NumPy. They do not need the separation model or ONNX weights. They cover the
-alignment scripts' offset and invalid-input behavior, frame-hash lag handling,
-the separation chunk-shape contract, and the comparison tool's WAV checks.
+NumPy, and the `tools/separate` suite also needs `onnxruntime`. They do not
+need the separation model or ONNX weights. They cover the alignment scripts'
+offset and invalid-input behavior, frame-hash lag handling, the separation
+chunk-shape contract, and the comparison tool's WAV checks.
 
 The shared design tokens are generated from `design/tokens.json`. Check that the
 generated Web and desktop files match the source:

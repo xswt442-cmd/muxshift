@@ -55,7 +55,7 @@ python -m unittest discover -s tools/separate -p "test_*.py" -v
 
 Node 套件使用内置的 `node:test` 与 `node:assert`，不需要 `package.json` 或 `node_modules`。它们覆盖 Web 端状态轮询与重试上限、扩展地址分类，以及根据配对健康响应识别桌面端重启。
 
-Python 套件自行生成 WAV 与指纹输入，并依赖 NumPy。它们不需要分离模型或 ONNX 权重。检查内容包括对齐脚本的偏移与非法输入行为、帧哈希的 lag 处理、分离分块形状契约，以及比较工具的 WAV 校验。
+Python 套件自行生成 WAV 与指纹输入，依赖 NumPy；`tools/separate` 套件还需要 `onnxruntime`。它们不需要分离模型或 ONNX 权重。检查内容包括对齐脚本的偏移与非法输入行为、帧哈希的 lag 处理、分离分块形状契约，以及比较工具的 WAV 校验。
 
 共享设计 Token 从 `design/tokens.json` 生成。检查 Web 与桌面端生成文件是否仍与源文件一致：
 

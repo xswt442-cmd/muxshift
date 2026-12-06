@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/xswt442-cmd/muxshift/core"
@@ -455,6 +456,9 @@ func newHandler(pages fs.FS, state *sessionState, mediaRoot *os.Root, pageToken,
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Time{}); err != nil {
+			log.Printf("web: clear media write deadline: %v", err)
+		}
 		serveMedia(w, r, mediaRoot)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -635,7 +639,7 @@ func main() {
 		}
 	}()
 	interrupts := make(chan os.Signal, 1)
-	signal.Notify(interrupts, os.Interrupt)
+	signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(interrupts)
 	go func() {
 		<-interrupts

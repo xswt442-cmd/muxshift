@@ -170,11 +170,20 @@ function createHlsClass() {
   return FakeHls;
 }
 
-function createAppHarness({ Hls = null, sessionResponse } = {}) {
+function createAppHarness({
+  Hls = null,
+  sessionResponse,
+  sessionResponses = [],
+  storage = new Map(),
+  url = "http://127.0.0.1:8731/",
+} = {}) {
   const elements = new Map();
   const documentListeners = new Map();
   const windowListeners = new Map();
   const timers = [];
+  const requests = [];
+  const sessionQueue = [...sessionResponses];
+  const stored = storage;
 
   const document = {
     fullscreenElement: null,
@@ -195,11 +204,19 @@ function createAppHarness({ Hls = null, sessionResponse } = {}) {
     },
   };
 
-  const location = new URL("http://127.0.0.1:8731/");
+  const location = new URL(url);
   const window = {
     Hls,
     location,
     history: { replaceState() {} },
+    sessionStorage: {
+      getItem(key) {
+        return stored.get(key) || null;
+      },
+      setItem(key, value) {
+        stored.set(key, value);
+      },
+    },
     addEventListener(type, listener) {
       const listeners = windowListeners.get(type) || [];
       listeners.push(listener);
@@ -216,8 +233,25 @@ function createAppHarness({ Hls = null, sessionResponse } = {}) {
     },
   };
 
-  const fetch = async () => {
-    const body = JSON.parse(JSON.stringify(sessionResponse));
+  const fetch = async (input, options = {}) => {
+    const requestURL = new URL(input);
+    const headers = new Headers(options.headers);
+    requests.push({
+      method: options.method || "GET",
+      path: requestURL.pathname,
+      headers,
+    });
+    let response = sessionResponse;
+    if (requestURL.pathname === "/api/session" && sessionQueue.length) {
+      response = await sessionQueue.shift();
+    }
+    if (requestURL.pathname === "/api/scene") {
+      response = {
+        ...JSON.parse(JSON.stringify(sessionResponse)),
+        ...JSON.parse(options.body || "{}"),
+      };
+    }
+    const body = JSON.parse(JSON.stringify(response));
     return {
       ok: true,
       status: 200,
@@ -246,7 +280,9 @@ function createAppHarness({ Hls = null, sessionResponse } = {}) {
   vm.runInContext(sourceWithoutBootstrap.slice(0, -bootstrap.length), context, { filename: "web/app.js" });
 
   return {
-    hooks: vm.runInContext("({ state, elements: el, adoptedScene, attachStream, refreshSession })", context),
+    hooks: vm.runInContext("({ state, elements: el, players, adoptedScene, attachStream, refreshSession })", context),
+    requests,
+    stored,
     timers,
   };
 }
@@ -263,23 +299,60 @@ function source(id, fields = {}) {
   };
 }
 
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+test("session polling keeps the token in tab storage across reload", async () => {
+  const storage = new Map();
+  const session = { scene: "scene-1", sources: [source("source-1")] };
+  const first = createAppHarness({
+    sessionResponse: session,
+    storage,
+    url: "http://127.0.0.1:8731/?token=page-token",
+  });
+
+  await first.hooks.refreshSession(false);
+
+  assert.equal(first.requests[0].headers.get("X-MuxShift-Token"), "page-token");
+  assert.equal(storage.get("muxshift.web.token"), "page-token");
+
+  const reloaded = createAppHarness({ sessionResponse: session, storage });
+  await reloaded.hooks.refreshSession(false);
+
+  assert.equal(reloaded.requests[0].headers.get("X-MuxShift-Token"), "page-token");
+});
+
 test("muting a non-first source survives repeated adoptedScene polling", async () => {
   const sources = [
     source("source-1", { volume: 1, muted: true }),
     source("source-2", { volume: 0.35, muted: true, shown: false }),
   ];
-  const session = { scene: "scene-1", sources };
-  const { hooks } = createAppHarness({ sessionResponse: session });
+  const initial = { scene: "scene-initial", sources };
+  const sessions = [1, 2, 3, 4].map((index) => ({
+    scene: `scene-${index}`,
+    sources: sources.map((item) => ({
+      ...item,
+      shown: index % 2 === 0 ? item.id === "source-2" : item.id === "source-1",
+    })),
+  }));
+  const { hooks, requests } = createAppHarness({ sessionResponse: initial, sessionResponses: sessions });
 
-  hooks.state.session = session;
+  hooks.state.session = initial;
   hooks.state.heard = "source-2";
   hooks.state.volume = 0.35;
   hooks.state.muted = true;
 
   for (let elapsed = 0; elapsed < 2000; elapsed += 500) {
     await hooks.refreshSession(false);
+    assert.equal(requests.filter((request) => request.path === "/api/session").length, elapsed / 500 + 1, `fetch at ${elapsed}ms`);
     assert.equal(hooks.state.heard, "source-2", `poll at ${elapsed}ms`);
     assert.equal(hooks.state.volume, 0.35, `poll at ${elapsed}ms`);
+    assert.equal(hooks.state.session.scene, sessions[elapsed / 500].scene, `fresh session at ${elapsed}ms`);
   }
 });
 
@@ -288,10 +361,17 @@ test("volume polling leaves an active slider drag untouched", async () => {
     source("source-1", { volume: 1, muted: true }),
     source("source-2", { volume: 0.75, muted: true, shown: false }),
   ];
-  const session = { scene: "scene-1", sources };
-  const { hooks } = createAppHarness({ sessionResponse: session });
+  const initial = { scene: "scene-initial", sources };
+  const sessions = [1, 2, 3, 4].map((index) => ({
+    scene: `scene-${index}`,
+    sources: sources.map((item) => ({
+      ...item,
+      shown: index % 2 === 0 ? item.id === "source-2" : item.id === "source-1",
+    })),
+  }));
+  const { hooks, requests } = createAppHarness({ sessionResponse: initial, sessionResponses: [initial, ...sessions] });
 
-  hooks.state.session = session;
+  hooks.state.session = initial;
   hooks.state.heard = "source-2";
   await hooks.refreshSession(false);
   hooks.elements.volume.value = "0.25";
@@ -306,9 +386,48 @@ test("volume polling leaves an active slider drag untouched", async () => {
 
   for (let elapsed = 0; elapsed < 2000; elapsed += 500) {
     await hooks.refreshSession(false);
+    assert.equal(requests.filter((request) => request.path === "/api/session").length, elapsed / 500 + 2, `fetch at ${elapsed}ms`);
     assert.equal(hooks.state.volume, 0.25, `poll at ${elapsed}ms`);
     assert.equal(hooks.elements.volume.value, "0.25", `slider at ${elapsed}ms`);
+    assert.equal(hooks.state.session.scene, sessions[elapsed / 500].scene, `fresh session at ${elapsed}ms`);
   }
+});
+
+test("a session poll started before a mute change cannot restore stale state", async () => {
+  const sources = [
+    source("source-1", { muted: true }),
+    source("source-2", { muted: true, shown: false }),
+  ];
+  const session = { scene: "scene-1", sources };
+  const staleSession = JSON.parse(JSON.stringify(session));
+  const delayedSession = deferred();
+  const { hooks, requests } = createAppHarness({
+    sessionResponse: session,
+    sessionResponses: [delayedSession.promise],
+  });
+  hooks.state.session = session;
+  hooks.state.heard = "source-1";
+  hooks.state.muted = true;
+  for (const item of sources) {
+    hooks.players.set(item.id, {
+      source: item,
+      video: new BrowserElement("video"),
+      hls: null,
+      lastError: "",
+      retries: 0,
+      retryTimer: null,
+    });
+  }
+
+  const polling = hooks.refreshSession(false);
+  hooks.elements.mute.click();
+  assert.equal(hooks.state.muted, false);
+  delayedSession.resolve(staleSession);
+  await polling;
+
+  assert.equal(hooks.state.muted, false);
+  assert.equal(requests.filter((request) => request.path === "/api/session").length, 1);
+  assert.equal(requests.filter((request) => request.path === "/api/scene").length, 1);
 });
 
 test("mute, volume, and peek controls tolerate an empty session", () => {
@@ -412,7 +531,28 @@ test("seek pointercancel resets dragging state and unsupported local HLS logs er
   hooks.attachStream(player);
   assert.equal(
     player.lastError,
-    "local HLS playback requires Media Source Extensions",
+    "local HLS playback requires Media Source Extensions because native requests cannot carry its token",
   );
   assert.equal(hooks.elements.log.children[0].className, "error");
+});
+
+test("remote HLS uses native playback when MSE is unavailable", () => {
+  const { hooks } = createAppHarness();
+  const player = {
+    source: source("source-1", {
+      url: "https://cdn.example/live.m3u8",
+      shown: true,
+    }),
+    video: new BrowserElement("video"),
+    hls: null,
+    lastError: "",
+    retries: 0,
+    retryTimer: null,
+  };
+  player.video.canPlayType = () => "probably";
+
+  hooks.attachStream(player);
+
+  assert.equal(player.video.src, "https://cdn.example/live.m3u8");
+  assert.equal(player.lastError, "");
 });

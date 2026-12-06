@@ -23,12 +23,14 @@ The service prints `http://127.0.0.1:<port>/?token=<token>` and offers:
   refused outside it.
 
 The static page at `/` is available only on the loopback listener. The page
-bootstrap carries the token once as `?token=`, then removes it from the address
-bar and keeps it in memory. `/api/session`, `/api/scene`, and `/media/*` accept
+bootstrap carries the token once as `?token=`, removes it from the address bar,
+and stores it for that browser tab in same-origin `sessionStorage`, so a reload
+keeps the page authorized. `/api/session`, `/api/scene`, and `/media/*` accept
 that token as `X-MuxShift-Token` or as the bootstrap query parameter. The page
 uses the header for API and hls.js requests and appends the query parameter to
-same-origin MP4 addresses. The token lives in memory, so use the printed URL
-again after a reload.
+same-origin MP4 addresses. Closing the tab clears the stored credential. After
+the server generates a new token, open the newly printed URL to replace the
+stored one.
 
 `/api/scene` also requires a JSON body and an `Origin` matching the request's
 scheme and host. `/api/import`
@@ -46,10 +48,13 @@ rejected volume leaves the previous scene in place.
 
 Playback uses [hls.js](https://github.com/video-dev/hls.js) (Apache-2.0, light
 build 1.7.4, vendored in `vendor/`) on top of Media Source Extensions. Local HLS
-requires that browser feature. MP4 files go straight into a media element. The exact source, size, and SHA-256 of the
-vendored build are recorded in `vendor/README.md`. Browsers require a click
-before sound, so all sources start muted and the first click unmutes the source
-the session says is heard.
+requires MSE because native media requests cannot attach the page token to
+playlist variants, segments, maps, or keys, and those relative requests do not
+inherit the bootstrap query parameter. Remote HLS can use the browser's native
+support when hls.js is unavailable. MP4 files go straight into a media element.
+The exact source, size, and SHA-256 of the vendored build are recorded in
+`vendor/README.md`. Browsers require a click before sound, so all sources start
+muted and the first click unmutes the source the session says is heard.
 
 The page keeps the stage and the session side by side:
 

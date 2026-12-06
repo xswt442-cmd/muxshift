@@ -4,13 +4,26 @@
 "use strict";
 
 const params = new URLSearchParams(window.location.search);
-const bootstrapToken = params.get("token") || "";
-// The bootstrap address carries the token once. The page keeps it in memory and
-// sends it as a header for API and hls.js requests.
+const tokenStorageKey = "muxshift.web.token";
+let bootstrapToken = params.get("token") || "";
+// The bootstrap address carries the token once. The token lasts for the browser
+// tab so a reload keeps the page authorized, and it is sent as a header for API
+// and hls.js requests.
 if (bootstrapToken) {
+  try {
+    window.sessionStorage.setItem(tokenStorageKey, bootstrapToken);
+  } catch (error) {
+    console.warn("could not keep the session token across reloads", error);
+  }
   params.delete("token");
   const cleaned = window.location.pathname + (params.toString() ? `?${params}` : "");
   window.history.replaceState(null, "", cleaned);
+} else {
+  try {
+    bootstrapToken = window.sessionStorage.getItem(tokenStorageKey) || "";
+  } catch (error) {
+    console.warn("could not restore the session token", error);
+  }
 }
 
 function localMediaAddress(raw) {
@@ -87,9 +100,12 @@ const state = {
   offline: false,
   lastShown: "",
   draggingVolume: false,
+  sceneRevision: 0,
+  pendingSceneRequests: 0,
 };
 
 const maxHlsRetries = 3;
+let sceneMutationQueue = Promise.resolve();
 
 document.addEventListener(
   "pointerdown",
@@ -230,18 +246,14 @@ function attachStream(player) {
   }
   const isHls = /\.m3u8(\?|$)/i.test(source.url);
   if (isHls) {
-    if (!window.Hls) {
-      player.lastError = "hls.js did not load, HLS cannot play in this browser";
-      log(`${source.id}: ${player.lastError}`, "error");
-      return;
-    }
-    if (!window.Hls.isSupported()) {
-      if (localMediaAddress(source.url)) {
-        player.lastError = "local HLS playback requires Media Source Extensions";
-        log(`${source.id}: ${player.lastError}`, "error");
-      } else if (player.video.canPlayType("application/vnd.apple.mpegurl")) {
+    const local = localMediaAddress(source.url);
+    if (!window.Hls || !window.Hls.isSupported()) {
+      if (!local && player.video.canPlayType("application/vnd.apple.mpegurl")) {
         player.video.src = source.url;
         log(`${source.id}: using the browser's own HLS support`);
+      } else if (local) {
+        player.lastError = "local HLS playback requires Media Source Extensions because native requests cannot carry its token";
+        log(`${source.id}: ${player.lastError}`, "error");
       } else {
         player.lastError = "this browser can play neither MSE HLS nor native HLS";
         log(`${source.id}: ${player.lastError}`, "error");
@@ -643,16 +655,32 @@ async function requestScene(videoID, audioID) {
   if (!state.session || !state.session.sources) {
     return;
   }
+  const revision = ++state.sceneRevision;
+  state.pendingSceneRequests += 1;
   const payload = { video: videoID, audio: audioID, volume: state.volume, muted: state.muted };
-  const updated = await api("/api/scene", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  state.session = updated;
-  state.heard = audioID;
-  log(`scene: video ${videoID}, audio ${audioID}`);
-  applyScene();
+  const mutation = sceneMutationQueue.then(() =>
+    api("/api/scene", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  );
+  sceneMutationQueue = mutation.then(
+    () => undefined,
+    () => undefined,
+  );
+  try {
+    const updated = await mutation;
+    if (revision !== state.sceneRevision) {
+      return;
+    }
+    state.session = updated;
+    state.heard = audioID;
+    log(`scene: video ${videoID}, audio ${audioID}`);
+    applyScene();
+  } finally {
+    state.pendingSceneRequests -= 1;
+  }
 }
 
 function adoptedScene(fresh) {
@@ -671,6 +699,8 @@ function adoptedScene(fresh) {
 }
 
 async function refreshSession(force = false) {
+  const revision = state.sceneRevision;
+  const mutationWasPending = state.pendingSceneRequests > 0;
   let fresh;
   try {
     fresh = await api("/api/session");
@@ -680,6 +710,9 @@ async function refreshSession(force = false) {
       el.chipConnection.hidden = false;
       log(`the session could not be read: ${error.message}`, "error");
     }
+    return;
+  }
+  if (mutationWasPending || state.pendingSceneRequests > 0 || revision !== state.sceneRevision) {
     return;
   }
   if (!fresh || !fresh.sources) {

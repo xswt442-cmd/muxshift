@@ -18,14 +18,15 @@ func TestGuardMutationRejectsAnotherOrigin(t *testing.T) {
 	cases := []struct {
 		name   string
 		origin string
+		accept bool
 		status int
 	}{
-		{"same origin", "http://127.0.0.1:8812", http.StatusOK},
-		{"another host", "https://evil.example", http.StatusForbidden},
-		{"another port", "http://127.0.0.1:9999", http.StatusForbidden},
-		{"another scheme", "https://127.0.0.1:8812", http.StatusForbidden},
-		{"null origin", "null", http.StatusForbidden},
-		{"missing origin", "", http.StatusForbidden},
+		{"same origin", "http://127.0.0.1:8812", true, http.StatusOK},
+		{"another host", "https://evil.example", false, http.StatusForbidden},
+		{"another port", "http://127.0.0.1:9999", false, http.StatusForbidden},
+		{"another scheme", "https://127.0.0.1:8812", false, http.StatusForbidden},
+		{"null origin", "null", false, http.StatusForbidden},
+		{"missing origin", "", false, http.StatusForbidden},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -35,17 +36,24 @@ func TestGuardMutationRejectsAnotherOrigin(t *testing.T) {
 			request.Header.Set("Origin", test.origin)
 			recorder := httptest.NewRecorder()
 
-			if !guardMutation(recorder, request, "bridge-token") {
-				if recorder.Code != test.status {
-					t.Fatalf("status = %d, want %d", recorder.Code, test.status)
-				}
-				return
+			if accepted := guardMutation(recorder, request, "bridge-token"); accepted != test.accept {
+				t.Fatalf("accepted = %t, want %t", accepted, test.accept)
 			}
-			if test.status != http.StatusOK {
-				t.Fatalf("request was accepted, want status %d", test.status)
+			if !test.accept && recorder.Code != test.status {
+				t.Fatalf("status = %d, want %d", recorder.Code, test.status)
 			}
 		})
 	}
+}
+
+type writeDeadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+}
+
+func (r *writeDeadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	r.deadline = deadline
+	return nil
 }
 
 // TestGuardMutationAllowsBridgeWithoutOrigin checks the native host contract:
@@ -263,6 +271,39 @@ func TestHandlerKeepsBootstrapAndBridgeContractsWithoutCookie(t *testing.T) {
 	importRequest.Header.Set("X-MuxShift-Bridge", bridgeToken)
 	if recorder := serve(importRequest); recorder.Code != http.StatusOK {
 		t.Fatalf("bridge import status = %d, want 200", recorder.Code)
+	}
+}
+
+func TestMediaResponseClearsServerWriteDeadline(t *testing.T) {
+	const pageToken = "page-token"
+	mediaDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(mediaDir, "clip.mp4"), []byte("media"), 0o644); err != nil {
+		t.Fatalf("write media: %v", err)
+	}
+	mediaRoot, err := os.OpenRoot(mediaDir)
+	if err != nil {
+		t.Fatalf("OpenRoot: %v", err)
+	}
+	t.Cleanup(func() { mediaRoot.Close() })
+	state, err := newSessionState(nil)
+	if err != nil {
+		t.Fatalf("newSessionState: %v", err)
+	}
+	handler := newHandler(fstest.MapFS{}, state, mediaRoot, pageToken, "bridge-token")
+	request := httptest.NewRequest(http.MethodGet, "/media/clip.mp4?token="+pageToken, nil)
+	request.Host = "127.0.0.1:8812"
+	recorder := &writeDeadlineRecorder{
+		ResponseRecorder: httptest.NewRecorder(),
+		deadline:         time.Now().Add(time.Second),
+	}
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("media status = %d, want 200", recorder.Code)
+	}
+	if !recorder.deadline.IsZero() {
+		t.Fatalf("media write deadline = %v, want no deadline", recorder.deadline)
 	}
 }
 
@@ -511,6 +552,29 @@ func TestWriteBridgeFileReplacesWithoutLeavingTemporaryFiles(t *testing.T) {
 	}
 	if len(entries) != 2 || entries[0].Name() != "bridge.json" || entries[1].Name() != "bridge.json.lock" {
 		t.Fatalf("temporary bridge files remain: %v", entries)
+	}
+}
+
+func TestWriteBridgeFileReplacesExistingBridge(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bridge.json")
+	first := bridgeFile{URL: "http://127.0.0.1:8812", Token: "first"}
+	second := bridgeFile{URL: "http://127.0.0.1:8813", Token: "second"}
+	if err := writeBridgeFile(path, first); err != nil {
+		t.Fatalf("first write: %v", err)
+	}
+	if err := writeBridgeFile(path, second); err != nil {
+		t.Fatalf("replace existing bridge: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read bridge: %v", err)
+	}
+	var got bridgeFile
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("decode bridge: %v", err)
+	}
+	if got != second {
+		t.Fatalf("bridge = %+v, want %+v", got, second)
 	}
 }
 

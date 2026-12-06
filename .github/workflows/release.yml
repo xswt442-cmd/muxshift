@@ -11,10 +11,6 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: write
-  actions: read
-
 concurrency:
   group: release-${{ inputs.version }}
   cancel-in-progress: false
@@ -22,7 +18,10 @@ concurrency:
 jobs:
   build:
     name: build and draft the release
+    permissions:
+      contents: write
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - name: Check the tag before checking it out
         env:
@@ -39,10 +38,11 @@ jobs:
             echo "::error::tag v$VERSION does not exist; cut it with the tag action first"
             exit 1
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/v${{ inputs.version }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Check VERSION agrees with the tag
         shell: bash
         env:
@@ -54,16 +54,14 @@ jobs:
             echo "::error::VERSION says $file_version but the tag is v$VERSION"
             exit 1
           fi
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            desktop/go.sum
+          cache: false
       - name: Install Inno Setup
         shell: pwsh
         run: |
-          choco install innosetup --no-progress -y
+          choco install innosetup --version=6.7.1 --no-progress -y
           if ($LASTEXITCODE -ne 0) { throw "installing Inno Setup failed" }
       - name: Build the release archive
         shell: pwsh
@@ -103,7 +101,7 @@ jobs:
             --title "MuxShift v$env:VERSION" `
             --notes-file release-notes.md `
             "$dir.zip" "$dir/VERSION.txt" "$setup"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: muxshift-${{ inputs.version }}-windows-amd64
           path: |

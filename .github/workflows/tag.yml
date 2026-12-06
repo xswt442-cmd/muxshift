@@ -1,8 +1,8 @@
 name: tag
 
-# Cuts the tag only. Publishing is a different action (release.yml, which runs
-# when the tag arrives), so tagging a commit and shipping its files stay two
-# separate, separately auditable steps.
+# Cuts the tag only. Publishing is a separate manually dispatched action
+# (release.yml), so tagging a commit and shipping its files remain separately
+# auditable steps.
 on:
   workflow_dispatch:
     inputs:
@@ -11,10 +11,6 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: write
-  actions: read
-
 concurrency:
   group: tag
   cancel-in-progress: false
@@ -22,12 +18,17 @@ concurrency:
 jobs:
   tag:
     name: check the commit and cut the tag
+    permissions:
+      contents: write
+      actions: read
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 0
+          persist-credentials: false
       - name: Check version, branch head, CI and tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -59,14 +60,19 @@ jobs:
           # on the same commit, so asking for "every run" would wait on itself.
           green=""
           for attempt in $(seq 1 60); do
-            states="$(gh run list --workflow ci.yml --commit "$head_commit" --branch main --limit 5 --json status,conclusion --jq '[.[] | .status + "/" + (.conclusion // "-")] | join(",")')"
-            if printf '%s' "$states" | grep -qE 'completed/(failure|cancelled|timed_out|startup_failure)'; then
+            states="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$head_commit&branch=main&event=push" --jq '[.[].workflow_runs[] | select(.path == ".github/workflows/ci.yml") | .status + "/" + (.conclusion // "-")] | join(",")')"
+            statuses="$(printf '%s' "$states" | tr ',' '\n')"
+            if [ -n "$statuses" ] && printf '%s\n' "$statuses" | grep -Evq '^(completed/success|in_progress|queued|requested|waiting|pending)$'; then
               echo "::error::the push CI for $head_commit did not pass: $states"
               exit 1
             fi
-            if [ -n "$states" ] && ! printf '%s' "$states" | grep -qE 'in_progress|queued|requested|waiting|pending'; then
-              green="$states"
-              break
+            if [ -n "$statuses" ] && ! printf '%s\n' "$statuses" | grep -Eq '^(in_progress|queued|requested|waiting|pending)$'; then
+              if printf '%s\n' "$statuses" | grep -qx 'completed/success'; then
+                green="$states"
+                break
+              fi
+              echo "::error::no completed/success CI run for $head_commit: $states"
+              exit 1
             fi
             sleep 20
           done
@@ -77,10 +83,12 @@ jobs:
           echo "ci is green for $head_commit: $green"
       - name: Tag the commit
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          gh auth setup-git
           git tag -a "v$VERSION" -m "MuxShift v$VERSION"
           git push origin "v$VERSION"

@@ -7,9 +7,6 @@ on:
     branches: [dev, main]
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_name != 'main' }}
@@ -17,17 +14,19 @@ concurrency:
 jobs:
   go:
     name: Go checks (${{ matrix.os }})
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -37,23 +36,31 @@ jobs:
         run: go build ./...
       - name: Test
         run: go test ./...
+      - name: Race test
+        if: runner.os == 'Linux'
+        run: go test -race ./...
+      - name: Check generated design tokens
+        if: runner.os == 'Linux'
+        run: go run ./tools/designtokens --check
 
   desktop:
     name: Desktop client (${{ matrix.os }})
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: desktop
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: desktop/go.mod
           cache: false
@@ -63,3 +70,104 @@ jobs:
         run: go build ./...
       - name: Test
         run: go test ./...
+      - name: Race test
+        if: runner.os == 'Linux'
+        run: go test -race ./...
+      - name: Vet e2e build
+        if: runner.os == 'Linux'
+        run: go vet -tags e2e ./...
+      - name: Build e2e
+        if: runner.os == 'Linux'
+        run: go build -tags e2e -o "$RUNNER_TEMP/muxshift-e2e" .
+      - name: Vet scenarios build
+        if: runner.os == 'Linux'
+        run: go vet -tags scenarios ./...
+      - name: Build scenarios
+        if: runner.os == 'Linux'
+        run: go build -tags scenarios -o "$RUNNER_TEMP/muxshift-scenarios" .
+      - name: Check version resource
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (Get-Content ../VERSION -Raw).Trim()
+          $exe = Join-Path $env:RUNNER_TEMP "muxshift-version-check.exe"
+          go build -o $exe .
+          if ($LASTEXITCODE -ne 0) { throw "building the version-check binary failed" }
+          $actual = (Get-Item $exe).VersionInfo.FileVersion
+          if ($actual -ne $version) {
+            throw "rsrc_windows_amd64.syso says $actual but VERSION says $version"
+          }
+
+  static:
+    name: Static and documentation checks
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Check JavaScript syntax
+        run: |
+          node --check web/app.js
+          node --check extension/background.js
+          node --check extension/popup.js
+      - name: Check Python syntax
+        run: python3 -m py_compile tools/align/*.py tools/separate/*.py
+      - name: Check CHANGELOG language sections
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+
+          const lines = fs.readFileSync('CHANGELOG.md', 'utf8').split(/\r?\n/);
+          const versions = [];
+          lines.forEach((line, index) => {
+            if (/^## \[[^\]]+\]/.test(line)) versions.push(index);
+          });
+          if (versions.length === 0) throw new Error('CHANGELOG.md has no version sections');
+
+          versions.forEach((start, versionIndex) => {
+            const end = versions[versionIndex + 1] ?? lines.length;
+            const title = lines[start];
+            const zh = lines.findIndex((line, index) => index > start && index < end && line === '### 简体中文');
+            const en = lines.findIndex((line, index) => index > start && index < end && line === '### English');
+            if (zh < 0 || en < 0 || zh > en) {
+              throw new Error(`${title} must contain ### 简体中文 followed by ### English`);
+            }
+
+            for (const [label, blockStart, blockEnd] of [
+              ['简体中文', zh, en],
+              ['English', en, end],
+            ]) {
+              const categories = [];
+              for (let index = blockStart + 1; index < blockEnd; index += 1) {
+                if (/^\*\*[^*\n]+\*\*$/.test(lines[index])) categories.push(index);
+              }
+              if (categories.length === 0) {
+                throw new Error(`${title} ${label} has no categories`);
+              }
+              categories.forEach((category, categoryIndex) => {
+                const categoryEnd = categories[categoryIndex + 1] ?? blockEnd;
+                const hasEntry = lines
+                  .slice(category + 1, categoryEnd)
+                  .some((line) => /^\s*-\s+\S/.test(line));
+                if (!hasEntry) {
+                  throw new Error(`${title} ${label} has an empty ${lines[category]} category`);
+                }
+              });
+            }
+          });
+          NODE
+      - name: Lint documentation structure
+        run: node .agents/skills/mydocs/scripts/lint-docs.mjs --strict README.md README.en.md docs
+      - name: Lint Chinese wording
+        run: >-
+          node .agents/skills/myshuohua/scripts/lint-shuohua.mjs --strict
+          README.md README.en.md CHANGELOG.md
+          docs/development/ARCHITECTURE.zh-CN.md
+          docs/development/ARCHITECTURE.en.md
+          desktop/README.md extension/README.md

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -10,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestHandoffHealthReportsPairedStateWithToken(t *testing.T) {
@@ -100,6 +103,16 @@ func TestHandoffPinsExtensionOriginAndLocksPairAfter5Failures(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("the fifth failure left the current code usable: got %d", resp.StatusCode)
 	}
+	code, err := h.rotatePairCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp = postJSON(t, server, "/pair", `{"code":"`+code+`"}`, map[string]string{"Origin": pinnedExtensionOrigin})
+	defer resp.Body.Close()
+	var paired struct{ Token string }
+	if err := json.NewDecoder(resp.Body).Decode(&paired); resp.StatusCode != http.StatusOK || err != nil || paired.Token != h.secret {
+		t.Fatalf("a fresh code from the pinned origin should pair: status %d, decode error %v", resp.StatusCode, err)
+	}
 }
 
 func TestHandoffRandomFailureFailsClosed(t *testing.T) {
@@ -185,5 +198,77 @@ func TestHandoffImportRejectsClosedAppAndMalformedHost(t *testing.T) {
 	}
 	if len(*addedAddresses) != 0 {
 		t.Fatalf("an address without a host reached the add command: %v", *addedAddresses)
+	}
+}
+
+func TestHandoffImportRetryReusesAcceptedResult(t *testing.T) {
+	h, server, addresses := newTestHandoff(t)
+	headers := map[string]string{"X-MuxShift-Handoff": h.secret}
+	const body = `{"url":"https://example.test/video.mp4","requestId":"42"}`
+	for range 2 {
+		resp := postJSON(t, server, "/import", body, headers)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("import returned %d, want 202", resp.StatusCode)
+		}
+	}
+	resp := postJSON(t, server, "/import", `{"url":"https://example.test/other.mp4","requestId":"42"}`, headers)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict || len(*addresses) != 1 {
+		t.Fatalf("reuse with another address: status %d, add count %d", resp.StatusCode, len(*addresses))
+	}
+}
+
+func TestHandoffImportRetryAfterCanceledResponse(t *testing.T) {
+	started := make(chan struct{})
+	finish := make(chan struct{})
+	var adds atomic.Int32
+	h := handoffServer{
+		addr:   "127.0.0.1:8731",
+		secret: "fixture-session",
+		onMain: func(run func()) { go run() },
+		add: func(string) commandResult {
+			if adds.Add(1) == 1 {
+				close(started)
+			}
+			<-finish
+			return commandResult{Message: "accepted"}
+		},
+	}
+	handler := h.routes()
+	send := func(ctx context.Context) *httptest.ResponseRecorder {
+		const body = `{"url":"https://example.test/video.mp4","requestId":"42"}`
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "http://"+h.addr+"/import", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-MuxShift-Handoff", h.secret)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		return resp
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	returned := make(chan struct{})
+	go func() {
+		send(ctx)
+		close(returned)
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		close(finish)
+		t.Fatal("the import did not start")
+	}
+	cancel()
+	select {
+	case <-returned:
+	case <-time.After(time.Second):
+		close(finish)
+		t.Fatal("the canceled request kept waiting")
+	}
+	close(finish)
+	retryCtx, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	if resp := send(retryCtx); resp.Code != http.StatusAccepted || adds.Load() != 1 {
+		t.Fatalf("retry returned %d after %d adds, want 202 and one add", resp.Code, adds.Load())
 	}
 }

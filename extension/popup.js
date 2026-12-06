@@ -44,10 +44,11 @@ const STRINGS = {
     notPaired: "尚未配对 · 请从 MuxShift 诊断页获取配对码",
     notPairedNew: "配对已失效 · 请从 MuxShift 诊断页获取新配对码",
     restarted: "桌面端已重启 · 请从诊断页获取新配对码",
-    parseBilibili: "解析并发送本直播间地址",
-    parseTwitch: "解析并发送本频道地址",
-    parseKick: "解析并发送本频道地址",
-    parseYouTube: "解析并发送本视频地址",
+    unsupported: "此桌面版本无法确认配对状态 · 请更新 MuxShift",
+    parseBilibili: "查找本直播间地址",
+    parseTwitch: "查找本频道地址",
+    parseKick: "查找本频道地址",
+    parseYouTube: "查找本视频地址",
     pairing: "正在配对…",
     pairedPick: "配对成功 · 选择一个地址后发送",
     refusedCode: "配对码无效或已过期 · 请从诊断页复制当前配对码",
@@ -66,7 +67,7 @@ const STRINGS = {
     sending: "正在发送地址到本机窗口…",
     accepted: "桌面端已接收导入请求。请在「舞台 → 来源」查看打开状态。",
     unconfirmed: "未收到桌面端确认。请先检查「舞台 → 来源」，再决定是否重试。",
-    unverified: "页面未能确认此地址可用。你可以选中地址，交给桌面端检查。",
+    unverified: "地址尚未验证。确认后可发送给桌面端。",
     sendFailed: "发送失败 · 检查桌面端是否运行及配对状态，然后重试",
     rejected: "桌面端拒绝了该地址",
     staleTab: "页面已切换或重新加载，旧地址已作废 · 重新打开扩展扫描",
@@ -96,10 +97,11 @@ const STRINGS = {
     notPaired: "not paired · get a code from MuxShift Diagnostics",
     notPairedNew: "pairing expired · get a new code from MuxShift Diagnostics",
     restarted: "the desktop restarted · get a new code from Diagnostics",
-    parseBilibili: "Resolve and send this room's address",
-    parseTwitch: "Resolve and send this channel's address",
-    parseKick: "Resolve and send this channel's address",
-    parseYouTube: "Resolve and send this video's address",
+    unsupported: "this desktop version cannot confirm pairing · update MuxShift",
+    parseBilibili: "Find this room's address",
+    parseTwitch: "Find this channel's address",
+    parseKick: "Find this channel's address",
+    parseYouTube: "Find this video's address",
     pairing: "pairing…",
     pairedPick: "paired · choose an address and send it",
     refusedCode: "pairing code is invalid or expired · copy the current code from Diagnostics",
@@ -118,7 +120,7 @@ const STRINGS = {
     sending: "sending the address to the local window…",
     accepted: "The desktop accepted the import request. Check Stage → Sources for its status.",
     unconfirmed: "The desktop did not confirm the import. Check Stage → Sources before retrying.",
-    unverified: "The page could not verify this address. You can select it and send it to the desktop to check.",
+    unverified: "Address unverified. Review it before sending to the desktop.",
     sendFailed: "Could not send · check that the desktop is running and paired, then retry",
     rejected: "The desktop rejected this address",
     staleTab: "The page changed or reloaded; this address is discarded · reopen the popup to scan again",
@@ -407,15 +409,10 @@ resolveButton.addEventListener("click", () => {
       finishHandoff();
       return;
     }
-    const verified = reply.verified === true;
-    resolverNote.textContent = verified ? reply.note || "" : t("unverified");
+    resolverNote.textContent = t("unverified");
     offer(reply);
-    if (!verified) {
-      setStatus(t("unverified"));
-      finishHandoff();
-      return;
-    }
-    sendAddress(reply.url, finishHandoff);
+    setStatus("");
+    finishHandoff();
   });
 });
 
@@ -429,6 +426,8 @@ function start() {
     if (pairEpoch !== epoch) return;
     if (chrome.runtime.lastError) {
       setPairLine(t("pairedUnreachable"));
+    } else if (reply?.unsupported) {
+      setPairLine(t("unsupported"));
     } else if (reply?.restarted) {
       pairEpoch++;
       restartedNotice = true;

@@ -12,19 +12,21 @@ never copies cookies, request headers, or keys.
   You can focus the arrow with Tab and open it with Enter or Space. Scan notes
   are in **Scan details**.
 - Pressing **Send selected address** sends
-  `{url: ...}` to the window's own loopback listener, `POST http://127.0.0.1:8731/import`,
+  `{url, requestId}` to the window's own loopback listener, `POST http://127.0.0.1:8731/import`,
   with the window's token in `X-MuxShift-Handoff`. The desktop applies that
   request through the stage's own add command. On supported live pages,
-  **Resolve and send** sends a candidate if the page's probe reaches it. If
-  the probe cannot reach any candidate, the popup offers an unverified HLS
-  address for you to send explicitly.
+  **Find address** asks a supported live page for its HLS address. Review the
+  unverified address before sending it to the desktop.
 - The window runs the same add command as the stage's Sources panel, so an address
   the extension hands over lands in the same session, with the same errors, as
   one typed in by hand. The popup distinguishes scanning, pairing, sending, and
   acceptance; acceptance means the desktop accepted the import command, not
   that the media opened. Check Stage → Sources for its status and any later
   failure. If the popup did not receive confirmation in time, check there
-  before retrying.
+  before retrying. An import carries a UUID `requestId`. Retrying the same token
+  and address within two minutes reuses that ID so the desktop can deduplicate
+  an import whose first response was lost. The extension never retries on its
+  own. Confirmed success or rejection clears the stored ID.
 - Resolve and send use the scanned active page. If the tab switches, navigates,
   or reloads, the popup clears the old candidates and asks you to reopen it
   for a fresh scan.
@@ -62,12 +64,12 @@ addresses and files; the popup says so instead of pretending.
   `host_permissions` for `http://127.0.0.1:8731/*` only. The extension cannot
   read the active tab until the user opens its popup. Pairing, health checks,
   and import requests go to the fixed loopback origin. On supported sites,
-  live resolution runs in the page and mirror checks omit credentials.
+  live resolution runs in the page; candidate media hosts are not probed.
 - The live-page resolver runs in the page's `MAIN` world. The service worker
-  rechecks every returned address before automatic sending: it must be HTTP(S),
-  contain no user name or password, use a host other than `localhost` or a
-  numeric IP literal, and end in `.m3u8`. A result that fails these checks
-  remains an unverified candidate and is sent only after the user selects it.
+  checks returned addresses for HTTP(S), credentials, `localhost`, numeric IP
+  literals, and the `.m3u8` suffix. Since MV3 cannot bind a DNS check to a later
+  connection, resolved addresses remain unverified and are sent only after the
+  user selects them. The resolver does not probe candidate hosts.
 
 ## Extension ID
 

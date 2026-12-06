@@ -8,6 +8,7 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
@@ -31,6 +32,8 @@ const (
 	handoffPairTTL          = 2 * time.Minute
 	handoffPairFailureLimit = 5
 	handoffPairFailureDelay = 200 * time.Millisecond
+	handoffImportTTL        = 2 * time.Minute
+	handoffImportLimit      = 256
 	pinnedExtensionOrigin   = "chrome-extension://agacmebmmcbkclbblmekgdkfcehehccl"
 )
 
@@ -56,6 +59,15 @@ type handoffServer struct {
 	// failures expire it until the person asks for a new code.
 	pairFailures int
 	server       *http.Server
+	imports      map[string]*handoffImport
+}
+
+type handoffImport struct {
+	addressHash [sha256.Size]byte
+	done        chan struct{}
+	expires     time.Time
+	result      commandResult
+	interrupted bool
 }
 
 // startHandoff listens on the loopback address the extension is told about. A
@@ -271,7 +283,8 @@ func (h *handoffServer) importAddress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		URL string `json:"url"`
+		URL       string `json:"url"`
+		RequestID string `json:"requestId"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -301,41 +314,95 @@ func (h *handoffServer) importAddress(w http.ResponseWriter, r *http.Request) {
 		default:
 		}
 	}
-	var out commandResult
-	if h.onMain == nil {
-		// Tests have no window loop; the product always has one.
-		out = h.add(address)
-	} else {
-		done := make(chan commandResult, 1)
+	if len(body.RequestID) > 36 {
+		http.Error(w, "the import request ID is too long", http.StatusBadRequest)
+		return
+	}
+	entry, fresh, err := h.rememberImport(body.RequestID, address)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if fresh {
 		ctx := r.Context()
-		h.onMain(func() {
+		requestID := body.RequestID
+		run := func() {
 			select {
 			case <-ctx.Done():
-				return
+				entry.interrupted = true
 			case <-h.closeDone:
-				return
+				entry.interrupted = true
 			default:
+				out := h.add(address)
+				entry.result = commandResult{Err: out.Err, Message: out.Message}
 			}
-			done <- h.add(address)
-		})
-		select {
-		case out = <-done:
-		case <-r.Context().Done():
-			http.Error(w, "the browser stopped waiting for the handoff", http.StatusRequestTimeout)
-			return
-		case <-h.closeDone:
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-				"accepted": false,
-				"reason":   "the window closed before the address could be added",
-			})
-			return
+			h.mu.Lock()
+			if entry.interrupted {
+				delete(h.imports, requestID)
+			}
+			entry.expires = time.Now().Add(handoffImportTTL)
+			close(entry.done)
+			h.mu.Unlock()
+		}
+		if h.onMain == nil {
+			run()
+		} else {
+			h.onMain(run)
 		}
 	}
+	select {
+	case <-entry.done:
+	case <-r.Context().Done():
+		return
+	case <-h.closeDone:
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"accepted": false,
+			"reason":   "the window closed before the address could be added",
+		})
+		return
+	}
+	if entry.interrupted {
+		http.Error(w, "the browser stopped waiting before the import started", http.StatusRequestTimeout)
+		return
+	}
+	out := entry.result
 	if out.Err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"accepted": false, "reason": redactSecrets(out.Err.Error())})
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"accepted": true, "message": out.Message})
+}
+
+// rememberImport gives concurrent retries one result. The request ID is
+// optional for older clients. Keep completed results for the retry window.
+func (h *handoffServer) rememberImport(id, address string) (*handoffImport, bool, error) {
+	entry := &handoffImport{done: make(chan struct{})}
+	if id == "" {
+		return entry, true, nil
+	}
+	entry.addressHash = sha256.Sum256([]byte(address))
+	now := time.Now()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for key, saved := range h.imports {
+		if !saved.expires.IsZero() && !now.Before(saved.expires) {
+			delete(h.imports, key)
+		}
+	}
+	if saved := h.imports[id]; saved != nil {
+		if saved.addressHash != entry.addressHash {
+			return nil, false, errors.New("the import request ID already belongs to another address")
+		}
+		return saved, false, nil
+	}
+	if len(h.imports) >= handoffImportLimit {
+		return nil, false, errors.New("too many recent imports; try again in a moment")
+	}
+	if h.imports == nil {
+		h.imports = make(map[string]*handoffImport)
+	}
+	h.imports[id] = entry
+	return entry, true, nil
 }
 
 // handoffAdd is the one path an accepted handoff takes: the same add command the

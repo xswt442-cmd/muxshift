@@ -5,6 +5,10 @@
 const PORT = 8731;
 const FALLBACK_BASE = `http://127.0.0.1:${PORT}`;
 const DESKTOP_TIMEOUT = 6000;
+const PENDING_IMPORT_LIMIT = 16;
+const PENDING_IMPORT_TTL = 2 * 60 * 1000;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+let storageQueue = Promise.resolve();
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender?.id !== chrome.runtime.id || sender.tab) return false;
@@ -46,8 +50,8 @@ async function activeTab() {
   return tab;
 }
 
-// validateResolvedMediaURL is the service-worker check applied to every address
-// returned by the page-world resolver before it may be sent automatically.
+// validateResolvedMediaURL is the service-worker check applied to addresses
+// returned by the page-world resolver before offering them for explicit send.
 function validateResolvedMediaURL(raw) {
   if (typeof raw !== "string" || !raw.trim()) return null;
   let parsed;
@@ -277,7 +281,7 @@ function pageMedia(action, ...args) {
   // Every site is one entry in the table below. An entry says how to name what the
   // page is showing, how to get an answer (the site's own API, or what the page
   // already holds), and how to turn that answer into candidate addresses. The HLS
-  // filter, the mirror race and the note are shared, so a new site is a short
+  // filter and the note are shared, so a new site is a short
   // description rather than another copy of the same procedure.
   async function resolveLivePage(expectedURL) {
     if (location.href !== expectedURL) return { failure: "stale-tab" };
@@ -321,10 +325,6 @@ function pageMedia(action, ...args) {
           return listed;
         },
         noHls: (room, count) => `Room ${room} answered ${count} address(es) but none is HLS; this build does not import FLV.`,
-        describe: (room, count) =>
-          count > 1
-            ? `Live room ${room}, HLS address signed by the site (${count} mirrors, the first that answered was kept).`
-            : `Live room ${room}, HLS address signed by the site.`,
       },
       {
         name: "Twitch",
@@ -370,7 +370,6 @@ function pageMedia(action, ...args) {
           return [`https://usher.ttvnw.net/api/channel/hls/${encodeURIComponent(login)}.m3u8?${params.toString()}`];
         },
         noHls: (login) => `Twitch says ${login} is not live right now.`,
-        describe: (login) => `Live channel ${login}, HLS address carrying Twitch's own token.`,
       },
       {
         name: "YouTube",
@@ -401,7 +400,6 @@ function pageMedia(action, ...args) {
         },
         noHls: () =>
           "This page carries no live HLS manifest; YouTube adds one only for a stream this session is allowed to play.",
-        describe: () => "Live video, HLS manifest taken from the page's own player response.",
       },
       {
         name: "Kick",
@@ -417,7 +415,6 @@ function pageMedia(action, ...args) {
         request: (slug) => ({ url: `https://kick.com/api/v2/channels/${encodeURIComponent(slug)}` }),
         addresses: (body) => (body?.livestream ? [body.playback_url || ""] : []),
         noHls: (slug) => `Kick says ${slug} is not live right now.`,
-        describe: (slug) => `Live channel ${slug}, HLS address carrying Kick's own token.`,
       },
     ];
 
@@ -448,10 +445,12 @@ function pageMedia(action, ...args) {
       if (!hls.length) {
         return { url: "", note: site.noHls ? site.noHls(subject, addresses.length) : `${site.name} listed ${addresses.length} address(es) but none is HLS.` };
       }
-      const url = await firstReachable(hls);
+      // MV3 exposes no DNS lookup API that can bind a checked public address to
+      // the later request. Do not probe a candidate here: page fetch could reach
+      // a private service when a hostname resolves there. Require an explicit
+      // user send, which the desktop handles under the user's choice.
       if (controller.signal.aborted || location.href !== expectedURL) return { failure: "stale-tab" };
-      if (!url) return { url: hls[0], unverified: true };
-      return { url, note: site.describe(subject, hls.length) };
+      return { url: hls[0] };
     } catch (error) {
       if (controller.signal.aborted || location.href !== expectedURL) return { failure: "stale-tab" };
       if (error?.name === "TimeoutError") return { url: "", note: `${site.name} did not respond in time.` };
@@ -477,23 +476,6 @@ function pageMedia(action, ...args) {
       });
     }
 
-    // firstReachable asks each mirror for its playlist without reading the answer.
-    // A mirror that does not resolve rejects the fetch, which is the only signal a
-    // cross-origin page can get; an answer of any kind means the host is there.
-    async function firstReachable(candidates) {
-      for (const candidate of candidates) {
-        if (controller.signal.aborted) return "";
-        try {
-          const reachable = await fetchWithin(candidate, {
-            mode: "no-cors", credentials: "omit", cache: "no-store", signal: controller.signal,
-          }, 3500, response => response.type === "opaque" || response.ok);
-          if (reachable) return candidate;
-        } catch {
-          // Try the next candidate unless navigation cancelled the resolver.
-        }
-      }
-      return "";
-    }
   }
 }
 
@@ -505,6 +487,68 @@ async function stored() {
   return handoff;
 }
 
+function serializeStorage(operation) {
+  const result = storageQueue.then(operation, operation);
+  storageQueue = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+function sameHandoff(left, right) {
+  return left?.token === right?.token && left?.address === right?.address;
+}
+
+async function importRequestKey(token, url) {
+  const input = new TextEncoder().encode(`${token}\0${url}`);
+  const digest = await crypto.subtle.digest("SHA-256", input);
+  return [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, "0")).join("");
+}
+
+function importRequestIDFor(key) {
+  return serializeStorage(async () => {
+    const now = Date.now();
+    const { pendingImports } = await chrome.storage.session.get("pendingImports");
+    const entries = pendingImports && typeof pendingImports === "object" && !Array.isArray(pendingImports)
+      ? Object.fromEntries(Object.entries(pendingImports).filter(([, entry]) =>
+      UUID_PATTERN.test(entry?.requestId) &&
+      Number.isFinite(entry.createdAt) &&
+      entry.createdAt <= now &&
+      now - entry.createdAt < PENDING_IMPORT_TTL
+    )) : {};
+    if (entries[key]) return entries[key].requestId;
+
+    const requestId = crypto.randomUUID();
+    if (!UUID_PATTERN.test(requestId)) throw new Error("could not create an import request id");
+    entries[key] = { requestId, createdAt: now };
+    const oldest = Object.entries(entries)
+      .sort((left, right) => left[1].createdAt - right[1].createdAt)
+      .slice(0, Math.max(0, Object.keys(entries).length - PENDING_IMPORT_LIMIT));
+    for (const [oldKey] of oldest) delete entries[oldKey];
+    await chrome.storage.session.set({ pendingImports: entries });
+    return requestId;
+  });
+}
+
+function forgetImportRequestID(key, requestId) {
+  return serializeStorage(async () => {
+    const { pendingImports } = await chrome.storage.session.get("pendingImports");
+    if (pendingImports?.[key]?.requestId !== requestId) return;
+    delete pendingImports[key];
+    await chrome.storage.session.set({ pendingImports });
+  });
+}
+
+function forgetPairingIfCurrent(expected) {
+  return serializeStorage(async () => {
+    const current = await stored();
+    if (!sameHandoff(current, expected)) {
+      return { cleared: false, current };
+    }
+    await chrome.storage.local.remove("handoff");
+    await chrome.storage.session.remove("pendingImports");
+    return { cleared: true, current };
+  });
+}
+
 function safeReason(reason) {
   if (typeof reason !== "string") return "";
   return reason.replace(/(?:https?|socks5h?):\/\/[^\s"'<>]+/gi, value => {
@@ -513,7 +557,8 @@ function safeReason(reason) {
   }).replace(/\s+/g, " ").trim().slice(0, 240);
 }
 
-// request sends one JSON request to the window and returns its JSON answer.
+// request runs in the extension service worker and sends one JSON request to
+// the window. Calling pageMedia here does not inject the request into a page.
 async function request(path, body, token) {
   const headers = { "Content-Type": "application/json" };
   if (token) headers["X-MuxShift-Handoff"] = token;
@@ -576,7 +621,10 @@ async function pair(code) {
     return { ok: false, failure: "failed" };
   }
   const address = FALLBACK_BASE;
-  await chrome.storage.local.set({ handoff: { address, token: answer.token } });
+  await serializeStorage(async () => {
+    await chrome.storage.local.set({ handoff: { address, token: answer.token } });
+    await chrome.storage.session.remove("pendingImports");
+  });
   return { ok: true, address };
 }
 
@@ -602,9 +650,9 @@ async function status() {
     return { paired: true, reachable: false, reason: "the window is not answering; is MuxShift running?" };
   }
   if (answer?.paired === false) {
-    const current = await stored();
-    if (current && current.token === handoff.token && current.address === handoff.address) {
-      await chrome.storage.local.remove("handoff");
+    const cleanup = await forgetPairingIfCurrent(handoff);
+    if (!cleanup.cleared && cleanup.current) {
+      return { paired: true, reachable: true, address: cleanup.current.address };
     }
     return {
       paired: false,
@@ -612,6 +660,9 @@ async function status() {
       restarted: true,
       reason: "the desktop restarted; pair again with a new code",
     };
+  }
+  if (answer?.paired !== true) {
+    return { paired: false, reachable: true, unsupported: true };
   }
   return { paired: true, reachable: true, address: handoff.address };
 }
@@ -640,16 +691,9 @@ async function resolveLive(target) {
   if (found?.failure === "stale-tab") return { failure: "stale-tab" };
   if (found?.error) return { error: safeReason(found.error) };
   const note = safeReason(found?.note);
-  const address = pageMedia("address", found?.url);
+  const address = validateResolvedMediaURL(found?.url);
   if (!address) return { note: note || "The page did not return a valid HTTP or HTTPS address." };
-  const checked = validateResolvedMediaURL(address.href);
-  const verified = found?.unverified !== true && checked !== null;
-  return {
-    url: address.href,
-    note,
-    verified,
-    unverified: !verified,
-  };
+  return { url: address.href };
 }
 
 async function waitForPageResolver(result) {
@@ -678,21 +722,23 @@ async function importAddress(url, target) {
     return { ok: false, failure: "not-paired" };
   }
   if (!await sameActivePage(target)) return { ok: false, failure: "stale-tab" };
+  const requestKey = await importRequestKey(handoff.token, address.href);
+  const requestId = await importRequestIDFor(requestKey);
   let answer;
   try {
-    answer = await request("/import", { url: address.href }, handoff.token);
+    answer = await request("/import", { url: address.href, requestId }, handoff.token);
   } catch (error) {
     if (error.status === 401 || error.status === 403) {
-      const current = await stored();
-      if (current && current.token === handoff.token && current.address === handoff.address) {
-        await chrome.storage.local.remove("handoff");
-      }
+      await forgetImportRequestID(requestKey, requestId);
+      await forgetPairingIfCurrent(handoff);
       return { ok: false, failure: "expired" };
     }
     if (error.failure === "unreachable" || error.failure === "unconfirmed") {
       return { ok: false, failure: error.failure };
     }
+    if (error.status) await forgetImportRequestID(requestKey, requestId);
     return { ok: false, failure: error.status ? "rejected" : "failed", reason: safeReason(error.message) };
   }
+  await forgetImportRequestID(requestKey, requestId);
   return { ok: true, message: safeReason(answer?.message) || "the window accepted the address" };
 }

@@ -13,6 +13,13 @@ import (
 
 const testRate = 16000
 
+func TestCompareRejectsEnvelopeDurationOverflow(t *testing.T) {
+	input := Envelope{Hop: time.Duration(math.MaxInt64)/8 + 1, Values: []float64{1, 2, 3, 8, 7, 6, 5, 4}}
+	if _, err := Compare(input, input, Limits{}); !errors.Is(err, core.ErrTimeRange) {
+		t.Fatalf("Compare returned %v, want ErrTimeRange", err)
+	}
+}
+
 // samples builds a repeatable, non-periodic signal: white noise shaped by a
 // slowly varying random level, so a shifted copy correlates with itself while
 // no other lag does.

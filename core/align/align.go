@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/bits"
 	"time"
 
 	"github.com/xswt442-cmd/muxshift/core"
@@ -45,12 +46,20 @@ func FromFloat32(samples []float32, rate int, hop time.Duration) (Envelope, erro
 	if hop <= 0 {
 		return Envelope{}, fmt.Errorf("%w: envelope hop %s", core.ErrInvalid, hop)
 	}
-	perFrame := int(time.Duration(rate) * hop / time.Second)
+	high, low := bits.Mul64(uint64(rate), uint64(hop))
+	if high >= uint64(time.Second) {
+		return Envelope{}, fmt.Errorf("%w: samples per envelope frame", core.ErrTimeRange)
+	}
+	samplesPerFrame, _ := bits.Div64(high, low, uint64(time.Second))
+	if samplesPerFrame > uint64(len(samples)) {
+		return Envelope{}, fmt.Errorf("%w: %d samples are shorter than one %s frame", core.ErrInvalid, len(samples), hop)
+	}
+	perFrame := int(samplesPerFrame)
 	if perFrame < 1 {
 		return Envelope{}, fmt.Errorf("%w: hop %s is shorter than one sample at %d Hz", core.ErrInvalid, hop, rate)
 	}
-	values := make([]float64, 0, len(samples)/perFrame+1)
-	for start := 0; start+perFrame <= len(samples); start += perFrame {
+	values := make([]float64, 0, len(samples)/perFrame)
+	for start := 0; start <= len(samples)-perFrame; start += perFrame {
 		var energy float64
 		for _, sample := range samples[start : start+perFrame] {
 			if math.IsNaN(float64(sample)) || math.IsInf(float64(sample), 0) {
@@ -63,9 +72,6 @@ func FromFloat32(samples []float32, rate int, hop time.Duration) (Envelope, erro
 			energy += float64(sample) * float64(sample)
 		}
 		values = append(values, math.Log1p(math.Sqrt(energy/float64(perFrame))*20))
-	}
-	if len(values) == 0 {
-		return Envelope{}, fmt.Errorf("%w: %d samples are shorter than one %s frame", core.ErrInvalid, len(samples), hop)
 	}
 	return Envelope{Hop: hop, Values: values}, nil
 }
@@ -158,6 +164,9 @@ func Compare(a, b Envelope, limits Limits) (Result, error) {
 	longest := len(a.Values)
 	if len(b.Values) > longest {
 		longest = len(b.Values)
+	}
+	if time.Duration(longest) > time.Duration(math.MaxInt64)/a.Hop {
+		return Result{}, fmt.Errorf("%w: envelope duration", core.ErrTimeRange)
 	}
 	maxLag := longest - 1
 	if requested := limits.MaxLag / a.Hop; requested < time.Duration(maxLag) {

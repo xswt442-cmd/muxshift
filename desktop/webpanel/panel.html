@@ -72,6 +72,11 @@
 <script>
   const sources = document.getElementById('sources');
   const state = document.getElementById('state');
+  const selfTestEnabled = new URLSearchParams(window.location.search).get('selftest') === '1';
+
+  function showError(prefix, err) {
+    state.textContent = prefix + ': ' + (err && err.message ? err.message : err);
+  }
 
   function render(view) {
     // The bridge hands a string back as it is, but a value it already parsed
@@ -82,7 +87,6 @@
       return;
     }
     state.textContent = text.summary;
-    try { mygo.call('Panel.Note', 'rendered ' + text.sources.length + ' source(s), ' + document.querySelectorAll('.source button').length + ' buttons, ' + sources.children.length + ' rows'); } catch (err) {}
     sources.replaceChildren(...text.sources.map((src) => {
       const row = document.createElement('div');
       row.className = 'source' + (src.shown ? ' shown' : '') + (src.heard ? ' heard' : '');
@@ -96,7 +100,13 @@
       left.append(name, meta);
       const pick = document.createElement('button');
       pick.textContent = 'Show';
-      pick.onclick = async () => { render(await mygo.call('Panel.Show', src.id)); };
+      pick.onclick = async () => {
+        try {
+          render(await mygo.call('Panel.Show', src.id));
+        } catch (err) {
+          showError('command error', err);
+        }
+      };
       row.append(pick, left);
       return row;
     }));
@@ -106,34 +116,42 @@
     try {
       render(await mygo.call('Panel.State'));
     } catch (err) {
-      state.textContent = 'bridge error: ' + err;
+      showError('bridge error', err);
     }
   }
 
   // The page asks Go for the state and listens for updates Go pushes.
-  mygo.on('panel-state', render);
+  mygo.on('panel-state', (view) => {
+    try {
+      render(view);
+    } catch (err) {
+      showError('update error', err);
+    }
+  });
   refresh();
   setInterval(refresh, 1000);
 
   // One self test runs the same path a click runs, so a log can show that the
-  // page itself reached the command boundary. It falls back to calling Show
-  // directly, which is the same bridge call the button makes.
-  setTimeout(async () => {
-    const buttons = document.querySelectorAll('.source button');
-    if (buttons.length > 1) {
-      buttons[1].click();
-      return;
-    }
-    try {
-      const rows = (await mygo.call('Panel.State'));
-      const view = typeof rows === 'string' ? JSON.parse(rows) : rows;
-      if (view.sources && view.sources[1]) {
-        render(await mygo.call('Panel.Show', view.sources[1].id));
+  // page itself reached the command boundary. It only runs when the page URL
+  // explicitly asks for it.
+  if (selfTestEnabled) {
+    setTimeout(async () => {
+      const buttons = document.querySelectorAll('.source button');
+      if (buttons.length > 1) {
+        buttons[1].click();
+        return;
       }
-    } catch (err) {
-      state.textContent = 'the self test could not call Go: ' + err;
-    }
-  }, 2500);
+      try {
+        const rows = (await mygo.call('Panel.State'));
+        const view = typeof rows === 'string' ? JSON.parse(rows) : rows;
+        if (view.sources && view.sources[1]) {
+          render(await mygo.call('Panel.Show', view.sources[1].id));
+        }
+      } catch (err) {
+        showError('the self test could not call Go', err);
+      }
+    }, 2500);
+  }
 </script>
 </body>
 </html>

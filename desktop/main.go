@@ -14,8 +14,7 @@
 //
 // -media accepts a local path or an http(s) address and may be given more than
 // once. -shot writes a PNG of the window and quits, so playback on a machine
-// without a person watching can still be checked. -scenario runs one of the
-// scripted checks in scenarios.go.
+// without a person watching can still be checked.
 package main
 
 import (
@@ -142,18 +141,6 @@ func (h *handover) open() bool {
 // handover gives up and keeps the player it was replacing.
 var handoverWait = 10 * time.Second
 
-// The replay buffer's defaults: a minute of history in the user's temporary
-// directory, which the buffer removes again when the session ends. The recording
-// budget bounds the snapshots a player may hold, separately from the segments:
-// a recording the buffer would have to drop to make room is refused, never the
-// one a player is reading.
-var (
-	retryProbeMode     string
-	retryProbePause    bool
-	retryProbeBoundary string
-	retryProbeRetry    string
-)
-
 // armControlsTimer replaces the overlay's one outstanding timer. It is called on
 // the drawing thread; a fired timer is returned there before it may change UI
 // state.
@@ -209,21 +196,6 @@ var (
 	dvrRetention      = 60 * time.Second
 	dvrMaxBytes       int64
 	dvrRecordingBytes = int64(256 << 20)
-
-	// extraMedia is the second address the sourcememory check adds by hand, so it
-	// the write path is exercised with a source the command line did not open.
-	extraMedia string
-
-	// scenarioDecoder replaces the decoder a comparison starts, so the probeclose
-	// check can watch a child that is still running when the window closes. The
-	// close path under test is the product's: same context, same kill, same Wait.
-	scenarioDecoder string
-
-	// outageMode says which outage the offline check arranged: a server that
-	// stops answering, or a publisher that stops while its server keeps serving.
-	// The two read differently on the page, and the check must not demand the
-	// same words from both.
-	outageMode string
 )
 
 // handOver waits for the replacement player of a reopen to show a picture, then
@@ -448,10 +420,6 @@ func (a *appState) wakeNetworkPlayer(uri string, player *ui.VideoPlayer, live fu
 // repeating mode because a task that keeps seeking would move the playhead
 // behind the timeline's back. -wake=none records what happens without it.
 var wakeMode = "once"
-
-// replayProbeURL lets the replayprobe scenario open any recorded playlist, so a
-// replay served by this application can be compared with one served as files.
-var replayProbeURL string
 
 // replayMode marks a process that was started to play one recording as its only
 // source; the window title and the status line say so.
@@ -940,32 +908,19 @@ func main() {
 	shot := flag.String("shot", "", "write a PNG of the window here and quit")
 	shotDelay := flag.Duration("shot-delay", 6*time.Second, "how long to let the first picture arrive before -shot")
 	trace := flag.Bool("trace", false, "log every player's state twice a second")
-	flag.StringVar(&replayProbeURL, "replay-url", "", "recorded playlist the replayprobe scenario opens")
-	flag.StringVar(&retryProbeMode, "retry-probe", "both", "retryprobe phase order: direct, after or both")
-	flag.BoolVar(&retryProbePause, "retry-probe-pause", false, "retryprobe: pause the stage before each request")
-	flag.StringVar(&retryProbeBoundary, "retry-probe-boundary", "0", "retryprobe: offset the boundary request asks for")
-	flag.StringVar(&retryProbeRetry, "retry-probe-retry", "5", "retryprobe: offset the direct and retry requests ask for")
-	scenario := flag.String("scenario", "", "run a scripted check: "+scenarioNames())
-	dir := flag.String("dir", "", "directory the scenario writes its PNGs into")
 	flag.StringVar(&wakeMode, "wake", wakeMode, "nudge a network player once for its first frame, or none to record what happens without it")
 	flag.DurationVar(&handoverWait, "handover", handoverWait, "how long a reopened player may take to show a picture before the previous one is kept")
 	settingsFile := flag.String("settings", "", "settings file to read and write; empty uses the per-user configuration directory")
-	flag.StringVar(&extraMedia, "scenario-extra", "", "with -scenario sourcememory: the address the check adds by hand")
-	flag.StringVar(&scenarioDecoder, "scenario-decoder", "", "with -scenario probeclose: the program a comparison starts instead of ffmpeg")
-	flag.StringVar(&outageMode, "scenario-outage", "server", "with -scenario offline: whether the check arranged a stopped server or a stopped publisher")
 	frameFlag := flag.String("frame", "", "place the window at x,y,width,height instead of restoring it (a check's starting point)")
-	flag.DurationVar(&syncAt, "at", 10*time.Second, "syncmap: the shared event time to measure")
-	flag.DurationVar(&syncOffset, "offset", 0, "syncmap: the offset applied to the measured source")
 	flag.StringVar(&dvrDir, "dvr-dir", dvrDir, "directory the replay buffer keeps its segments in")
 	handoffPort := flag.Int("handoff-port", 8731, "loopback port the browser extension pairs with; the extension supports 8731 only")
 	flag.DurationVar(&dvrRetention, "dvr-retention", dvrRetention, "how much history the replay buffer keeps")
 	flag.Int64Var(&dvrMaxBytes, "dvr-max-bytes", dvrMaxBytes, "byte limit of the replay buffer; 0 keeps only the retention limit")
 	flag.Int64Var(&dvrRecordingBytes, "dvr-recording-bytes", dvrRecordingBytes,
 		"bytes of recordings one buffer may keep; 0 means no limit and may fill the disk")
-	flag.DurationVar(&commonShift, "common-shift", commonShift,
-		"common: the timestamp shift the second fixture was built with; 0 for two identical fixtures")
 	showVersion := flag.Bool("version", false, "print the build and exit")
 	silent := flag.Bool("silent", false, "start with the master mute on, for checks that should not play sound")
+	registerScenarioFlags(flag.CommandLine)
 	flag.Parse()
 	if *handoffPort != 8731 {
 		log.Fatalf("handoff: the extension pairs with 127.0.0.1:8731; -handoff-port %d is not supported", *handoffPort)
@@ -981,23 +936,8 @@ func main() {
 	if proxy := win.ApplyProxy(); proxy != "" {
 		log.Printf("proxy: using the Windows Internet Settings proxy %s", proxy)
 	}
-	// -scenario-extra is a check's input, not an option a person can hand to a
-	// normal start: an address passed with it would look like a source and be
-	// dropped without a word.
-	if extraMedia != "" && *scenario != "sourcememory" {
-		log.Fatalf("muxshift-desktop: -scenario-extra only goes with -scenario sourcememory")
-	}
-	if scenarioDecoder != "" {
-		if *scenario != "probeclose" {
-			log.Fatalf("muxshift-desktop: -scenario-decoder only goes with -scenario probeclose")
-		}
-		decodeProgram = scenarioDecoder
-	}
-	if outageMode != "server" && outageMode != "publisher" {
-		log.Fatalf("muxshift-desktop: -scenario-outage is server or publisher, not %q", outageMode)
-	}
-	if outageMode != "server" && *scenario != "offline" {
-		log.Fatalf("muxshift-desktop: -scenario-outage only goes with -scenario offline")
+	if err := validateScenarioRun(); err != nil {
+		log.Fatalf("muxshift-desktop: %v", err)
 	}
 	if *replay != "" {
 		// A recording is played by a process of its own: this build cannot put a
@@ -1016,23 +956,10 @@ func main() {
 	// No media is a real state: first run shows the empty stage with one way
 	// in, instead of refusing to open a window.
 	for _, uri := range media {
-		if *scenario != "" && !isNetworkAddress(uri) {
+		if scenarioActive() && !isNetworkAddress(uri) {
 			if _, err := os.Stat(uri); err != nil {
 				log.Fatalf("muxshift-desktop: %v", err)
 			}
-		}
-	}
-	if *scenario != "" && *dir == "" {
-		log.Fatal("muxshift-desktop: -dir is required with -scenario")
-	}
-	if *scenario != "" {
-		if _, ok := scenarios[*scenario]; !ok {
-			log.Fatalf("muxshift-desktop: unknown scenario %q, want %s", *scenario, scenarioNames())
-		}
-		// A missing output directory used to turn every capture into a logged
-		// failure, so the check would look done while it had written nothing.
-		if err := os.MkdirAll(*dir, 0o755); err != nil {
-			log.Fatalf("muxshift-desktop: cannot create %s: %v", *dir, err)
 		}
 	}
 
@@ -1044,12 +971,12 @@ func main() {
 	path := settingsPath(*settingsFile)
 	loaded, note := loadSettings(path)
 	sessionPath := sessionStorePath(path)
-	if *scenario != "" {
-		isolated, err := os.MkdirTemp(*dir, "session-")
+	if scenarioActive() {
+		isolated, err := scenarioSessionPath()
 		if err != nil {
-			log.Fatalf("muxshift-desktop: cannot isolate the scenario session: %v", err)
+			log.Fatalf("muxshift-desktop: %v", err)
 		}
-		sessionPath = filepath.Join(isolated, "session.json")
+		sessionPath = isolated
 	}
 	var sessionLock *filelock.Lock
 	var lockNote string
@@ -1074,7 +1001,7 @@ func main() {
 	var startupMedia []string
 	storeNote := ""
 	if len(media) > 0 {
-		if *scenario == "" {
+		if !scenarioActive() {
 			s, err = newAppStateWithSettings(nil, loaded)
 			startupMedia = append([]string(nil), media...)
 		} else {
@@ -1086,7 +1013,7 @@ func main() {
 		if storeNote != "" {
 			log.Printf("session: %s", storeNote)
 		}
-		if *scenario == "" {
+		if !scenarioActive() {
 			s, err = newAppStateFromStoreDeferred(loaded, snap)
 		} else {
 			s, err = newAppStateFromStore(loaded, snap)
@@ -1198,32 +1125,14 @@ func main() {
 		})
 	}
 
-	// The P13.3 experiment registers its frontend before the app starts: the
-	// frontend is read when the run boots, not when the window appears, so a
-	// page registered inside WhenReady would never be served.
-	if *scenario == "webview" {
-		if _, err := startPanelFrontend(s); err != nil {
-			log.Fatalf("muxshift-desktop: panel frontend: %v", err)
-		}
-	}
+	mountWebPanelIfEnabled(s)
 
 	mygo.App.WhenReady(func() {
 		title := "MuxShift"
 		if replayMode {
 			title = "MuxShift replay (recording)"
 		}
-		// A scenario is read from its capture as well as its log, and the status
-		// text sits below the buttons, so the scripted runs get a window tall
-		// enough for one row per source plus the status line instead of a capture
-		// that cuts the answer off.
-		height := 600
-		if *scenario != "" {
-			height = 700 + 70*len(media)
-		}
-		if *scenario == "webview" {
-			// The native stage, one card per source and the page below them.
-			height = 1080 + 70*len(media)
-		}
+		height := scenarioWindowHeight(600, len(media))
 		window := mygo.NewWindow(mygo.WindowOptions{
 			Title:   title,
 			Width:   1180,
@@ -1250,26 +1159,17 @@ func main() {
 		// line is where a check starts, so the window goes there and the saved
 		// frame is left alone.
 		switch {
-		case *frameFlag != "" && *scenario == "":
+		case *frameFlag != "" && !scenarioActive():
 			if frame, ok := parseFrame(*frameFlag); ok {
 				window.SetBounds(frame)
 				log.Printf("window: placed at %d,%d %dx%d from -frame", frame.X, frame.Y, frame.Width, frame.Height)
 			} else {
 				log.Printf("window: -frame %q is not x,y,width,height", *frameFlag)
 			}
-		case *scenario == "" || *scenario == "workspace-restore":
+		case !scenarioActive() || scenarioName() == "workspace-restore":
 			s.restoreWorkspace(window, mygo.Screen.Displays())
 		}
-		if *scenario == "webview" {
-			view, err := window.NewWebView(mygo.WebViewOptions{URL: "/panel.html"})
-			if err != nil {
-				log.Fatalf("muxshift-desktop: web view: %v", err)
-			}
-			s.webView = view
-			// The frames built before the view existed did not ask for it, so
-			// the window has to build one that does.
-			window.Invalidate()
-		}
+		mountScenarioWebViewIfEnabled(s, window)
 		replayDraining := false
 		window.OnClose(func(event *mygo.CloseEvent) {
 			if replayDraining {
@@ -1311,7 +1211,7 @@ func main() {
 			log.Printf("focus: the window closed (%d time(s) so far)", s.closes)
 			// The window is still the window here, so this is the last moment
 			// its bounds can be read; a scripted run leaves the file alone.
-			if *scenario == "" {
+			if !scenarioActive() {
 				s.saveWorkspaceOnExit(window)
 				// Save the arrangement last, while the session and the players
 				// are still alive, so the next start comes back to it.
@@ -1332,8 +1232,8 @@ func main() {
 				})
 			})
 		}
-		if *scenario != "" {
-			scenarios[*scenario](window, s, *dir)
+		if scenarioActive() {
+			startScenarioIfRequested(s, window)
 		} else if len(startupMedia) > 0 {
 			s.startCommandLineSources(startupMedia)
 		} else {
@@ -1343,9 +1243,7 @@ func main() {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
-	if *scenario != "" && scenarioFailed.Load() {
-		log.Fatalf("%s: scenario assertions failed", *scenario)
-	}
+	finishScenarioRun()
 }
 
 // multiFlag collects a flag given more than once, in order.

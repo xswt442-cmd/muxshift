@@ -1,3 +1,5 @@
+//go:build scenarios
+
 package main
 
 import (
@@ -365,20 +367,6 @@ func snapshotLine(s sessionSnapshot) string {
 	line += " event=" + s.Event.String() + " playing=" + boolWord(s.Playing) +
 		" group=" + emptyWord(s.Group) + " last=" + s.LastCommand
 	return line
-}
-
-func tracksLine(tracks []core.TrackID) string {
-	if len(tracks) == 0 {
-		return "none"
-	}
-	out := ""
-	for i, track := range tracks {
-		if i > 0 {
-			out += ","
-		}
-		out += string(track)
-	}
-	return out
 }
 
 func boolWord(value bool) string {
@@ -916,11 +904,6 @@ func runHidden(window *mygo.Window, a *appState, dir string) {
 // be mistaken for a stalled one.
 func waitForFirstPicture(a *appState, limit time.Duration) bool {
 	return waitForReady(a, 0, limit)
-}
-
-// sceneClock prints a duration without its nanoseconds, which is noise here.
-func sceneClock(d time.Duration) string {
-	return d.Round(10 * time.Millisecond).String()
 }
 
 // positionOf reads one source's position on the drawing thread, where the
@@ -1692,19 +1675,6 @@ func captureErr(window *mygo.Window, path string) error {
 	return err
 }
 
-// parseFrame reads "x,y,width,height" as a window frame. It is a check's
-// starting point, not a setting: nothing writes it back to the file.
-func parseFrame(s string) (mygo.Rectangle, bool) {
-	var x, y, w, h int
-	if _, err := fmt.Sscanf(s, "%d,%d,%d,%d", &x, &y, &w, &h); err != nil {
-		return mygo.Rectangle{}, false
-	}
-	if w < 320 || h < 240 {
-		return mygo.Rectangle{}, false
-	}
-	return mygo.Rectangle{X: x, Y: y, Width: w, Height: h}, true
-}
-
 func runSettings(window *mygo.Window, a *appState, dir string) {
 	go func() {
 		step(window, a, dir, "settings", "1-general.png",
@@ -2160,20 +2130,26 @@ func runWebView(window *mygo.Window, a *appState, dir string) {
 	go func() {
 		// The native players need a moment; the page loads in parallel.
 		time.Sleep(3 * time.Second)
-		logf(scenario, "native snapshot before the page acts: %s", snapshotLine(a.snapshot()))
+		var before string
+		a.mainDo(func() { before = snapshotLine(a.snapshot()) })
+		logf(scenario, "native snapshot before the page acts: %s", before)
 
 		// The page clicks the second source's Show button 2.5 seconds after load;
 		// by now the command should have gone through the boundary.
 		waitForCommand(scenario, a, commandShow, 10*time.Second)
-		logf(scenario, "native snapshot after the page acted: %s", snapshotLine(a.snapshot()))
+		var after string
+		a.mainDo(func() { after = snapshotLine(a.snapshot()) })
+		logf(scenario, "native snapshot after the page acted: %s", after)
 
 		// Push a fresh view to the page and give it a moment to render.
-		mygo.RunOnMain(a.broadcastPanel)
+		broadcastWebPanel(a)
 		time.Sleep(800 * time.Millisecond)
 		step(window, a, dir, scenario, "1-both-interfaces.png",
 			"the native stage and the page below it read one session", nil)
 
-		logf(scenario, "last command: %s", a.lastCommand.String())
+		var last string
+		a.mainDo(func() { last = a.lastCommand.String() })
+		logf(scenario, "last command: %s", last)
 		mygo.RunOnMain(func() { a.release(); mygo.App.Quit() })
 	}()
 }
@@ -2183,7 +2159,7 @@ func waitForCommand(scenario string, a *appState, kind commandKind, timeout time
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		var last commandResult
-		mygo.RunOnMain(func() { last = a.lastCommand })
+		a.mainDo(func() { last = a.lastCommand })
 		if last.Command.Kind == kind && last.Err == nil {
 			return
 		}
@@ -2426,11 +2402,6 @@ func displayHolding(r mygo.Rectangle, displays []mygo.Display) mygo.Display {
 	return mygo.Display{}
 }
 
-// intersects reports whether two rectangles share any area.
-func intersects(a, b mygo.Rectangle) bool {
-	return a.X < b.X+b.Width && b.X < a.X+a.Width && a.Y < b.Y+b.Height && b.Y < a.Y+a.Height
-}
-
 func minInt(a, b int) int {
 	if a < b {
 		return a
@@ -2443,13 +2414,6 @@ func absInt(a, b int) int {
 		return a - b
 	}
 	return b - a
-}
-
-func abs32(v float32) float32 {
-	if v < 0 {
-		return -v
-	}
-	return v
 }
 
 // inside reports whether a is entirely within b.

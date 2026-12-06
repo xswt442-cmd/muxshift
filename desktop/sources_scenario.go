@@ -1,3 +1,5 @@
+//go:build scenarios
+
 package main
 
 import (
@@ -354,13 +356,6 @@ func commonBody(window *mygo.Window, a *appState, dir string) {
 		sceneClock(wrongEnd), sceneClock(end-wrongEnd), sceneClock(commonShift))
 	step(window, a, dir, scenario, "3-wrong-offset.png", "the container gap mistaken for a content offset", nil)
 	logf(scenario, "checks failed: %d", failures)
-}
-
-func absDuration(d time.Duration) time.Duration {
-	if d < 0 {
-		return -d
-	}
-	return d
 }
 
 func runEditing(window *mygo.Window, a *appState, dir string) {
@@ -1979,33 +1974,12 @@ func logLine(i int, playing, muted bool, pos, dur time.Duration, ready bool, err
 	}, " ")
 }
 
-// itoa is a small decimal of a non-negative int.
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var digits []byte
-	for n > 0 {
-		digits = append([]byte{byte('0' + n%10)}, digits...)
-		n /= 10
-	}
-	return string(digits)
-}
-
 // boolString is true or false.
 func boolString(b bool) string {
 	if b {
 		return "true"
 	}
 	return "false"
-}
-
-// errorString is an error as text, or nil.
-func errorString(err error) string {
-	if err == nil {
-		return "nil"
-	}
-	return err.Error()
 }
 
 // step runs fn on the main thread, where the window and its players live, and

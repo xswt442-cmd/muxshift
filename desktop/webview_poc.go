@@ -1,3 +1,5 @@
+//go:build scenarios
+
 // P13.3: can a MyGo web view control the same session the native stage draws?
 //
 // The window keeps its native toolbar and its native video stage; a small page
@@ -13,6 +15,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -25,6 +28,10 @@ var panelFiles embed.FS
 // panelStateEvent carries a rendered snapshot from Go to the page. The page
 // listens for it with mygo.on("panel-state", ...).
 var panelStateEvent = mygo.NewEvent[string]("panel-state")
+
+var panelCalls atomic.Int64
+
+const maxPanelNoteBytes = 4096
 
 // Panel is the value bound for the page: every method goes through the same
 // command boundary as the native buttons.
@@ -94,8 +101,8 @@ func (p *Panel) describeOnMain() string {
 
 // State is what the page asks for on load and once a second.
 func (p *Panel) State(ctx context.Context) (string, error) {
-	p.a.panelCalls++
-	log.Printf("panel: the page asked for the state (%d)", p.a.panelCalls)
+	count := panelCalls.Add(1)
+	log.Printf("panel: the page asked for the state (%d)", count)
 	return p.describeOnMain(), nil
 }
 
@@ -141,6 +148,10 @@ func (p *Panel) PlayAll(ctx context.Context) (string, error) {
 // Note lets the page say what it rendered, so a log shows the page's own view
 // and not only the commands it sends.
 func (p *Panel) Note(ctx context.Context, text string) (string, error) {
+	text = redactSecrets(text)
+	if len(text) > maxPanelNoteBytes {
+		text = text[:maxPanelNoteBytes]
+	}
 	log.Printf("panel: the page says %q", text)
 	return "", nil
 }

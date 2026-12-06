@@ -1,3 +1,5 @@
+//go:build scenarios
+
 package main
 
 import (
@@ -362,11 +364,6 @@ func waitForRange(runner *dvrRunner, length, limit time.Duration) (dvr.Range, bo
 		time.Sleep(250 * time.Millisecond)
 	}
 	return dvr.Range{}, false
-}
-
-// logRange spells a range for the log.
-func logRange(r dvr.Range) string {
-	return r.String()
 }
 
 func runCrash(window *mygo.Window, a *appState, dir string) {

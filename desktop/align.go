@@ -131,11 +131,11 @@ func (a *appState) suggestAlignFrom(ctx context.Context, snapshot probeSnapshot)
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 
-	first, err := decodeEnvelope(ctx, ref.URI, ref.Start, ref.Length, a.noteProbeChild, a.clearProbeChild)
+	first, err := decodeEnvelope(ctx, a.runtimeConfig.decodeProgram, ref.URI, ref.Start, ref.Length, a.noteProbeChild, a.clearProbeChild)
 	if err != nil {
 		return alignSuggestion{}, fmt.Errorf("%s: %w", shortURI(ref.URI), err)
 	}
-	second, err := decodeEnvelope(ctx, tgt.URI, tgt.Start, tgt.Length, a.noteProbeChild, a.clearProbeChild)
+	second, err := decodeEnvelope(ctx, a.runtimeConfig.decodeProgram, tgt.URI, tgt.Start, tgt.Length, a.noteProbeChild, a.clearProbeChild)
 	if err != nil {
 		return alignSuggestion{}, fmt.Errorf("%s: %w", shortURI(tgt.URI), err)
 	}
@@ -317,11 +317,6 @@ func (a *appState) alignWindowAt(index int) (alignWindow, error) {
 	}, nil
 }
 
-// decodeProgram is the decoder a comparison runs. It is a variable so a check can
-// point it at a program whose pid it can watch die; the product always runs
-// ffmpeg from PATH.
-var decodeProgram = "ffmpeg"
-
 // decodeEnvelope turns a slice of one source into the envelope the matcher uses.
 // The desktop cannot ask MyGo for PCM, so this decodes the same address with
 // ffmpeg; the offset comes from the bytes of the stream, not from the player.
@@ -329,12 +324,12 @@ var decodeProgram = "ffmpeg"
 // It is started by hand rather than through Output so the caller learns the
 // child's pid while it runs: a session that closes during a comparison has to
 // show the process is gone, and only the pid can show that.
-func decodeEnvelope(ctx context.Context, uri string, start, length time.Duration, onStart, onExit func(int)) (align.Envelope, error) {
+func decodeEnvelope(ctx context.Context, decoder, uri string, start, length time.Duration, onStart, onExit func(int)) (align.Envelope, error) {
 	args, err := decodeCommandArgs(uri, start, length)
 	if err != nil {
 		return align.Envelope{}, err
 	}
-	command := exec.CommandContext(ctx, decodeProgram, args...)
+	command := exec.CommandContext(ctx, decoder, args...)
 	win.HideWindow(command)
 	var stderr bytes.Buffer
 	command.Stderr = &stderr

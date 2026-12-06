@@ -5,15 +5,16 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
-	"github.com/xswt442-cmd/muxshift/core"
 	"log"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/xswt442-cmd/muxshift/core"
 )
 
 // This file groups the scenario entry points in this domain. It was merged from canvas_scenario.go, canvaslive_scenario.go, commands_scenario.go, dpi_scenario.go, enter_scenario.go, focus_scenario.go, hidden_scenario.go, keys_scenario.go, layout_scenario.go, narrow_scenario.go, pages_scenario.go, realdpi_scenario.go, settings_scenario.go, sizes_scenario.go, timeline_scenario.go, viewing_scenario.go, webview_scenario.go, windows_scenario.go, workbench_scenario.go, workspace_restore_scenario.go, workspace_scenario.go.
@@ -564,7 +565,7 @@ func enterReplayBody(window *mygo.Window, a *appState, dir string, want int) {
 	for index, uri := range uris {
 		name := "enter-" + shortName(index)
 		runner, err := startDVR(uri, dvrFromMedia(
-			a.dvrDirFor(name), a.dvrRecordingsDirFor(name), dvrRetention, 0, 0, a.items[index].source.ID))
+			a.dvrDirFor(name), a.dvrRecordingsDirFor(name), a.runtimeConfig.dvrRetention, 0, 0, a.items[index].source.ID))
 		if err != nil {
 			logf(scenario, "source %d: open the buffer: %v", index+1, err)
 			return

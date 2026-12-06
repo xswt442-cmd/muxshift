@@ -256,8 +256,8 @@ func TestCloseAndHandoverRollbackRace(t *testing.T) {
 		case <-stop:
 		}
 	}
-	savedWait := handoverWait
-	handoverWait = 0
+	savedWait := a.runtimeConfig.handoverWait
+	a.runtimeConfig.handoverWait = 0
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
@@ -266,7 +266,7 @@ func TestCloseAndHandoverRollbackRace(t *testing.T) {
 	defer func() {
 		close(stop)
 		<-finished
-		handoverWait = savedWait
+		a.runtimeConfig.handoverWait = savedWait
 		a.releaseOnce.Do(a.shutdown)
 	}()
 	next := func() callback {

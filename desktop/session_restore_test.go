@@ -1,3 +1,4 @@
+// Session restore integration tests exercise appState mapping and recovery.
 package main
 
 import (
@@ -5,13 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/xswt442-cmd/muxshift/core"
-	"github.com/xswt442-cmd/muxshift/internal/filelock"
 )
 
 // newStoreFixture builds a session with one named scene, one named source, one
@@ -112,61 +111,6 @@ func TestSessionStoreRoundTrip(t *testing.T) {
 	}
 }
 
-func TestLateImportFailureRemovesSourceAndSchedulesSave(t *testing.T) {
-	app, _, _ := newStoreFixture(t)
-	app.onMain = func(run func()) { run() }
-	app.sessionPath = filepath.Join(t.TempDir(), "settings.json.session.json")
-	app.sessionWriteEnabled = true
-	saved := make(chan storedSession, 1)
-	app.sessionStoreWriter = func(_ string, snapshot storedSession) error {
-		saved <- snapshot
-		return nil
-	}
-	item := app.items[0]
-	item.generation = 7
-	item.handover = &handover{}
-	app.abandonImport(item, 7, errors.New("replacement failed"), false)
-	if len(app.items) != 1 || item.handover == nil {
-		t.Fatal("the first-open watcher removed a source during player handover")
-	}
-	item.handover = nil
-
-	app.abandonImport(item, 7, errors.New("late decode failure"), false)
-
-	if len(app.items) != 0 {
-		t.Fatalf("the late failure left %d source(s) in the window", len(app.items))
-	}
-	select {
-	case snapshot := <-saved:
-		if len(snapshot.Sources) != 0 {
-			t.Fatalf("the saved snapshot kept %d failed source(s)", len(snapshot.Sources))
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("the late failure did not schedule a session save")
-	}
-}
-
-func TestSessionStoreAllowsOnlyOneWriter(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config", "settings.json.session.json")
-	lock, err := lockSessionStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lock.Close()
-	if second, err := lockSessionStore(path); !errors.Is(err, filelock.ErrLocked) {
-		second.Close()
-		t.Fatalf("second writer: %v, want occupied session", err)
-	}
-	if err := lock.Close(); err != nil {
-		t.Fatal(err)
-	}
-	next, err := lockSessionStore(path)
-	if err != nil {
-		t.Fatalf("reacquire released session: %v", err)
-	}
-	next.Close()
-}
-
 func TestDeletingPendingSourceKeepsRemainingSyncTracks(t *testing.T) {
 	a := &appState{settingsState: settingsState{
 		pendingSyncGroups: []storedSyncGroup{{
@@ -186,47 +130,6 @@ func TestDeletingPendingSourceKeepsRemainingSyncTracks(t *testing.T) {
 	}
 }
 
-func TestSessionStoreRedactsSensitiveAddressAndKeepsSourceSettings(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "settings.json.session.json")
-	data := `{"scenes":[{"id":"scene-1","name":"Opening","video":["legacy-source"]}],"sources":[{"id":"legacy-source","uri":"https://user:fictional-pass@example.test/watch?token=fictional-token","name":"Camera A","volume":0.4,"muted":true,"shown":true}]}`
-	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	got, note := loadSessionStore(path)
-	if note != "" {
-		t.Fatalf("load note = %q, want none", note)
-	}
-	if len(got.Sources) != 1 {
-		t.Fatalf("sources = %+v, want retained source", got.Sources)
-	}
-	src := got.Sources[0]
-	if src.URI != "" || !src.NeedsReselect || src.ID != "legacy-source" || src.Name != "Camera A" || src.Volume != 0.4 || !src.Muted || !src.Shown {
-		t.Fatalf("redacted source = %+v", src)
-	}
-	if got.Scenes[0].Video[0] != "legacy-source" {
-		t.Fatalf("scene binding = %v, want retained source identity", got.Scenes[0].Video)
-	}
-}
-
-func TestSessionStoreRejectsTrailingDataWithoutChangingOriginal(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "settings.json.session.json")
-	original := []byte(`{"scenes":[]} {"sources":[]}`)
-	if err := os.WriteFile(path, original, 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	got, note := loadSessionStore(path)
-	if note == "" || len(got.Sources) != 0 || len(got.Scenes) != 0 {
-		t.Fatalf("load = %+v, %q; want rejected empty snapshot with a note", got, note)
-	}
-	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read original: %v", err)
-	}
-	if string(after) != string(original) {
-		t.Fatal("failed session load changed the original file")
-	}
-}
-
 func TestPersistentURIOmitsSensitiveHTTPMaterial(t *testing.T) {
 	for _, raw := range []string{
 		"https://user:fictional-pass@example.test/watch",
@@ -241,55 +144,6 @@ func TestPersistentURIOmitsSensitiveHTTPMaterial(t *testing.T) {
 	got, reselect := persistentURI("https://example.test/watch")
 	if got != "https://example.test/watch" || reselect {
 		t.Fatalf("safe address = %q, %v", got, reselect)
-	}
-}
-
-func TestSessionSaveCoalescesAndFlushesLatestSnapshot(t *testing.T) {
-	app, _, _ := newStoreFixture(t)
-	app.sessionPath = filepath.Join(t.TempDir(), "session.json")
-	app.sessionWriteEnabled = true
-	var mu sync.Mutex
-	var writes []storedSession
-	app.sessionStoreWriter = func(_ string, snap storedSession) error {
-		mu.Lock()
-		writes = append(writes, snap)
-		mu.Unlock()
-		return nil
-	}
-	app.saveSession()
-	app.items[0].volume = 0.2
-	app.saveSession()
-	app.items[0].volume = 0.8
-	app.saveSession()
-	if err := app.flushSessionSave(); err != nil {
-		t.Fatalf("flush: %v", err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(writes) != 1 {
-		t.Fatalf("writes = %d, want one coalesced write", len(writes))
-	}
-	if got := writes[0].Sources[0].Volume; got != 0.8 {
-		t.Fatalf("saved volume = %v, want last value 0.8", got)
-	}
-}
-
-func TestSessionSaveDoesNotWriteTemporaryRun(t *testing.T) {
-	app, _, _ := newStoreFixture(t)
-	app.sessionPath = filepath.Join(t.TempDir(), "session.json")
-	var writes int
-	app.sessionStoreWriter = func(string, storedSession) error {
-		writes++
-		return nil
-	}
-	if err := app.saveSession(); err != nil {
-		t.Fatalf("save temporary run: %v", err)
-	}
-	if err := app.flushSessionSave(); err != nil {
-		t.Fatalf("flush temporary run: %v", err)
-	}
-	if writes != 0 {
-		t.Fatalf("writes = %d, want zero for an isolated run", writes)
 	}
 }
 
@@ -319,91 +173,6 @@ func TestSessionRestoreRetainsOrderedBindingsForUnavailableSources(t *testing.T)
 	}
 	if len(got.Scenes[0].Audio) != 2 || got.Scenes[0].Audio[0] != snap.Scenes[0].Audio[0] || got.Scenes[0].Audio[1] != snap.Scenes[0].Audio[1] {
 		t.Fatalf("audio bindings after restore = %+v", got.Scenes[0].Audio)
-	}
-}
-
-func TestSessionSaveCloseFlushCannotBeOvertakenByOlderTimer(t *testing.T) {
-	app, _, _ := newStoreFixture(t)
-	app.sessionPath = filepath.Join(t.TempDir(), "session.json")
-	app.sessionWriteEnabled = true
-	started := make(chan struct{})
-	releaseOld := make(chan struct{})
-	var mu sync.Mutex
-	var saved []float64
-	app.sessionStoreWriter = func(_ string, snap storedSession) error {
-		mu.Lock()
-		index := len(saved)
-		saved = append(saved, snap.Sources[0].Volume)
-		mu.Unlock()
-		if index == 0 {
-			close(started)
-			<-releaseOld
-		}
-		return nil
-	}
-	app.items[0].volume = 0.2
-	app.saveSession()
-	select {
-	case <-started:
-	case <-time.After(3 * time.Second):
-		t.Fatal("debounced write did not start")
-	}
-	app.items[0].volume = 0.9
-	app.saveSession()
-	flushed := make(chan error, 1)
-	go func() { flushed <- app.flushSessionSave() }()
-	close(releaseOld)
-	select {
-	case err := <-flushed:
-		if err != nil {
-			t.Fatalf("flush: %v", err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("final flush deadlocked behind the older write")
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(saved) != 2 || saved[0] != 0.2 || saved[1] != 0.9 {
-		t.Fatalf("write order = %v, want [0.2 0.9]", saved)
-	}
-}
-
-func TestSessionSaveOverlappingDebounceTimers(t *testing.T) {
-	app, _, _ := newStoreFixture(t)
-	app.sessionPath = filepath.Join(t.TempDir(), "session.json")
-	app.sessionWriteEnabled = true
-	writes := make(chan float64, 2)
-	releaseFirst := make(chan struct{})
-	app.sessionStoreWriter = func(_ string, snapshot storedSession) error {
-		level := snapshot.Sources[0].Volume
-		writes <- level
-		if level == 0.2 {
-			<-releaseFirst
-		}
-		return nil
-	}
-	app.items[0].volume = 0.2
-	app.saveSession()
-	select {
-	case <-writes:
-	case <-time.After(3 * time.Second):
-		close(releaseFirst)
-		t.Fatal("first timer did not start")
-	}
-	app.items[0].volume = 0.9
-	app.saveSession()
-	time.Sleep(300 * time.Millisecond)
-	close(releaseFirst)
-	select {
-	case level := <-writes:
-		if level != 0.9 {
-			t.Fatalf("second write level = %v, want 0.9", level)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("second timer could not flush while the first writer completed")
-	}
-	if err := app.flushSessionSave(); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -453,151 +222,6 @@ func TestRestoredSyncGroupKeepsSurvivingGroupIdentity(t *testing.T) {
 	}
 }
 
-func TestStageLayoutsMigrateAndSaveIndependently(t *testing.T) {
-	legacy := storedSession{
-		ActiveScene: "one", Layout: "pip", LayoutOrder: []string{"b", "a"},
-		Scenes:  []storedScene{{ID: "one", Name: "One"}, {ID: "two", Name: "Two"}},
-		Sources: []storedSource{{ID: "a", NeedsReselect: true}, {ID: "b", NeedsReselect: true}},
-	}
-	app, err := newAppStateFromStore(defaultSettings(), legacy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	scenes := app.session.Scenes()
-	app.setLayout(layoutGrid)
-	app.selectScene(scenes[1].ID)
-	if app.layout != layoutPip || len(app.pendingLayoutOrder) != 0 {
-		t.Fatalf("second stage should inherit the preset without the active stage's order: %s %v", app.layout, app.pendingLayoutOrder)
-	}
-	app.setLayout(layoutSplit)
-	app.selectScene(scenes[0].ID)
-	if app.layout != layoutGrid || app.session.Outputs()[0].Scene != scenes[0].ID || !slices.Equal(app.pendingLayoutOrder, legacy.LayoutOrder) {
-		t.Fatalf("first stage did not recover its preset or output: %s %+v", app.layout, app.session.Outputs())
-	}
-	path := filepath.Join(t.TempDir(), "session.json")
-	if err := saveSessionStore(path, app.captureSessionStore()); err != nil {
-		t.Fatal(err)
-	}
-	snap, note := loadSessionStore(path)
-	if note != "" || snap.Scenes[0].Layout != "grid" || snap.Scenes[1].Layout != "split" {
-		t.Fatalf("stage presets did not round trip: %+v (%s)", snap.Scenes, note)
-	}
-	app.removeScene(scenes[0].ID)
-	if len(app.session.Scenes()) != 1 || app.layout != layoutSplit || app.session.Outputs()[0].Scene != scenes[1].ID {
-		t.Fatalf("removing active stage did not move layout and output: %s %+v", app.layout, app.session.Outputs())
-	}
-}
-
-func TestLegacyGlobalLayoutOrderBelongsOnlyToActiveStage(t *testing.T) {
-	snap := storedSession{
-		ActiveScene: "second", Layout: "pip", LayoutOrder: []string{"source-b"},
-		Scenes:  []storedScene{{ID: "first"}, {ID: "second"}},
-		Sources: []storedSource{{ID: "source-a", NeedsReselect: true}, {ID: "source-b", NeedsReselect: true}},
-	}
-	app, err := newAppStateFromStore(defaultSettings(), snap)
-	if err != nil {
-		t.Fatal(err)
-	}
-	scenes := app.session.Scenes()
-	a, b := app.itemByPersistentID("source-a"), app.itemByPersistentID("source-b")
-	app.selectScene(scenes[0].ID)
-	if app.isStageMember(b) {
-		t.Fatal("legacy global order leaked active-stage membership into another stage")
-	}
-	app.selectScene(scenes[1].ID)
-	if !app.isStageMember(b) || app.isStageMember(a) {
-		t.Fatalf("active-stage migration membership: b=%v a=%v", app.isStageMember(b), app.isStageMember(a))
-	}
-}
-
-func TestPersistentStageIDsSurviveDeletingMiddleStageAndRestore(t *testing.T) {
-	app, first, _ := newStoreFixture(t)
-	prepareStageMembershipFixture(t, app, first)
-	source := app.items[0]
-	source.persistentID = "source-a"
-	app.addScene()
-	middle := app.scene
-	app.addScene()
-	last := app.scene
-	if middle == first || last == middle {
-		t.Fatal("could not create and select the middle and last stages")
-	}
-	app.linkStageMember(source)
-	lastPersistent := app.persistentSceneID(last)
-	app.pendingStageEdits = []storedStageEdits{{
-		Scene: lastPersistent, Order: []string{source.persistentID}, Locked: []string{source.persistentID},
-	}}
-	app.removeScene(middle)
-	firstSnap := app.captureSessionStore()
-	if len(firstSnap.Scenes) != 2 || firstSnap.ActiveScene != lastPersistent {
-		t.Fatalf("snapshot stage IDs = %+v, active=%q, want two stages and active=%q", firstSnap.Scenes, firstSnap.ActiveScene, lastPersistent)
-	}
-	snapshot := firstSnap
-	for reopen := 1; reopen <= 2; reopen++ {
-		restored, err := newAppStateFromStoreDeferred(defaultSettings(), snapshot)
-		if err != nil {
-			t.Fatal(err)
-		}
-		snapshot = restored.captureSessionStore()
-		if snapshot.ActiveScene != lastPersistent || snapshot.Scenes[1].ID != lastPersistent ||
-			!slices.Equal(snapshot.Scenes[1].Members, []string{source.persistentID}) ||
-			!slices.Equal(snapshot.Scenes[1].Video, []string{source.persistentID}) ||
-			len(snapshot.Scenes[1].Audio) != 1 || snapshot.Scenes[1].Audio[0].Source != source.persistentID {
-			t.Fatalf("reopen %d changed stage identity or routes: %+v active=%q", reopen, snapshot.Scenes, snapshot.ActiveScene)
-		}
-		if len(snapshot.StageEdits) != 1 || snapshot.StageEdits[0].Scene != lastPersistent ||
-			!slices.Equal(snapshot.StageEdits[0].Order, []string{source.persistentID}) ||
-			!slices.Equal(snapshot.StageEdits[0].Locked, []string{source.persistentID}) {
-			t.Fatalf("reopen %d changed pending placement: %+v", reopen, snapshot.StageEdits)
-		}
-	}
-}
-
-func TestMissingStageIDDoesNotTakeLaterValidID(t *testing.T) {
-	snap := storedSession{
-		ActiveScene: "stage-1",
-		Scenes:      []storedScene{{ID: ""}, {ID: "stage-1"}},
-	}
-	app, err := newAppStateFromStore(defaultSettings(), snap)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stored := app.captureSessionStore()
-	if stored.Scenes[0].ID == "stage-1" || stored.Scenes[1].ID != "stage-1" || stored.ActiveScene != "stage-1" {
-		t.Fatalf("ID allocation stole a valid later ID: %+v active=%q", stored.Scenes, stored.ActiveScene)
-	}
-}
-
-func TestSessionStoreCaptureOwnsNestedSlices(t *testing.T) {
-	app, _, _ := newStoreFixture(t)
-	other, err := app.session.AddScene("Inactive stage")
-	if err != nil {
-		t.Fatal(err)
-	}
-	source := app.items[0]
-	source.persistentID = "saved-source"
-	order := []string{source.persistentID}
-	otherID := app.persistentSceneID(other.ID)
-	app.sceneLayouts = map[core.SceneID]storedSceneLayout{other.ID: {Layout: "grid", LayoutOrder: order}}
-	app.pendingStageEdits = []storedStageEdits{{Scene: otherID, Order: []string{source.persistentID}}}
-	app.pendingSyncGroups = []storedSyncGroup{{Tracks: []storedTrackRef{{Source: source.persistentID}}}}
-
-	snapshot := app.captureSessionStore()
-	order[0] = "changed"
-	app.pendingStageEdits[0].Order[0] = "changed"
-	app.pendingSyncGroups[0].Tracks[0].Source = "changed"
-
-	if got := snapshot.Scenes[1].LayoutOrder; !slices.Equal(got, []string{source.persistentID}) {
-		t.Fatalf("captured layout changed: %v", got)
-	}
-	if got := snapshot.StageEdits[0].Order; !slices.Equal(got, []string{source.persistentID}) {
-		t.Fatalf("captured stage edits changed: %v", got)
-	}
-	if got := snapshot.SyncGroups[0].Tracks[0].Source; got != source.persistentID {
-		t.Fatalf("captured sync group changed: %q", got)
-	}
-}
-
 func TestRestoringLegacySourceIDDoesNotAliasRegisteredSource(t *testing.T) {
 	app, _, _ := newStoreFixture(t)
 	app.items[0].persistentID = "source-a"
@@ -629,106 +253,6 @@ func TestExclusiveAudioRouteDropsOnlyPendingAudio(t *testing.T) {
 	binding := app.pendingBindings[scene]["late-both"]
 	if !binding.video || binding.audio != nil {
 		t.Fatalf("pending video/audio after exclusive route = %+v", binding)
-	}
-}
-
-func TestSessionSaveIgnoresStaleCompletionAndCallback(t *testing.T) {
-	app, _, _ := newStoreFixture(t)
-	app.sessionSaveSeq = 2
-	var invalidations int
-	app.sessionSaveNotify = func(fn func()) { fn() }
-	app.requestFrame = func() { invalidations++ }
-	app.finishSessionSnapshot(2, nil)
-	app.finishSessionSnapshot(1, os.ErrPermission)
-	if got := app.sessionSaveError(); got != "" {
-		t.Fatalf("stale failed write replaced the newest success: %q", got)
-	}
-	if invalidations != 1 {
-		t.Fatalf("invalidations = %d, want only the current completion", invalidations)
-	}
-}
-
-func TestSessionStorePreservesLayoutStageEditsAndSync(t *testing.T) {
-	app, sceneID, _ := newStoreFixture(t)
-	it := app.items[0]
-	it.persistentID = "source-a"
-	app.persistentSceneIDs = map[string]core.SceneID{string(sceneID): sceneID}
-	app.layout = layoutHero
-	app.layoutTaken = []core.SourceID{it.source.ID}
-	app.edits = map[core.SceneID]*stageEdits{
-		sceneID: {
-			boxes:  map[core.SourceID]stageBox{it.source.ID: {X: .1, Y: .2, W: .6, H: .7}},
-			order:  []core.SourceID{it.source.ID},
-			locked: map[core.SourceID]bool{it.source.ID: true},
-		},
-	}
-	app.sync = newSyncState()
-	if _, err := app.session.AddSyncGroup(it.video, it.video, it.audio); err != nil {
-		t.Fatalf("add sync group: %v", err)
-	}
-	if err := app.sync.timeline.SetShift(it.video, 420*time.Millisecond); err != nil {
-		t.Fatalf("set video shift: %v", err)
-	}
-	if err := app.sync.timeline.SetShift(it.audio, -80*time.Millisecond); err != nil {
-		t.Fatalf("set audio shift: %v", err)
-	}
-	snap := app.captureSessionStore()
-	if snap.Layout != "hero" || len(snap.LayoutOrder) != 1 || snap.LayoutOrder[0] != "source-a" {
-		t.Fatalf("layout snapshot = %+v", snap)
-	}
-	if len(snap.StageEdits) != 1 || len(snap.StageEdits[0].Boxes) != 1 || snap.StageEdits[0].Boxes[0].Source != "source-a" || len(snap.StageEdits[0].Locked) != 1 {
-		t.Fatalf("stage edits = %+v", snap.StageEdits)
-	}
-	if len(snap.SyncGroups) != 1 || snap.SyncGroups[0].Reference != (storedTrackRef{Source: "source-a", Kind: "video"}) || len(snap.Shifts) != 2 {
-		t.Fatalf("sync snapshot = groups %+v shifts %+v", snap.SyncGroups, snap.Shifts)
-	}
-
-	session := core.NewSession("restored")
-	scene, err := session.AddScene("Opening")
-	if err != nil {
-		t.Fatal(err)
-	}
-	source, err := session.AddSource("C:\\media\\camera.mp4")
-	if err != nil {
-		t.Fatal(err)
-	}
-	video, err := session.AddTrack(source.ID, core.MediaVideo, "video")
-	if err != nil {
-		t.Fatal(err)
-	}
-	audio, err := session.AddTrack(source.ID, core.MediaAudio, "audio")
-	if err != nil {
-		t.Fatal(err)
-	}
-	restoredSource, _ := session.Source(source.ID)
-	restored := &appState{
-		stageState: stageState{
-			session: session,
-			items:   []*item{{persistentID: "source-a", source: restoredSource, video: video.ID, audio: audio.ID}},
-			sync:    newSyncState(),
-		},
-
-		settingsState: settingsState{
-			pendingStageEdits:  snap.StageEdits,
-			pendingSyncGroups:  snap.SyncGroups,
-			pendingShifts:      snap.Shifts,
-			persistentSceneIDs: map[string]core.SceneID{string(sceneID): scene.ID},
-		},
-	}
-	restored.restorePersistentMetadata(restored.persistentSceneIDs)
-	if restored.layout != layoutFocus {
-		t.Fatalf("zero-value layout changed unexpectedly: %v", restored.layout)
-	}
-	group, ok := restored.existingGroup()
-	if !ok || len(group.Tracks) != 2 || group.Reference != video.ID {
-		t.Fatalf("restored group = %+v, %v", group, ok)
-	}
-	if shift, ok := restored.sync.timeline.Shift(video.ID); !ok || shift.Offset != 420*time.Millisecond {
-		t.Fatalf("video shift = %+v, %v", shift, ok)
-	}
-	edit := restored.edits[scene.ID]
-	if edit == nil || edit.boxes[source.ID].X != .1 || !edit.locked[source.ID] || len(edit.order) != 1 || edit.order[0] != source.ID {
-		t.Fatalf("restored stage edit = %+v", edit)
 	}
 }
 
@@ -913,86 +437,6 @@ func TestReselectRestoresTheSavedSceneBinding(t *testing.T) {
 	}
 	if len(scene.Video) != 1 || scene.Video[0] != it.video || len(scene.Audio) != 1 || scene.Audio[0].Track != it.audio || scene.Audio[0].Volume != .42 || !scene.Audio[0].Muted {
 		t.Fatalf("scene binding after reselect = %+v", scene)
-	}
-}
-
-// TestSessionStoreCorruptTolerated checks that a corrupt file is reported and
-// produces an empty snapshot instead of an error the start would die on.
-func TestSessionStoreCorruptTolerated(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "settings.json.session.json")
-	if err := os.WriteFile(path, []byte("{ not a session"), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	got, note := loadSessionStore(path)
-	if note == "" {
-		t.Fatal("a corrupt file produced no note")
-	}
-	if len(got.Sources) != 0 || len(got.Scenes) != 0 || got.ActiveScene != "" {
-		t.Fatalf("corrupt file produced %+v, want an empty snapshot", got)
-	}
-}
-
-// TestSessionStoreIgnoresUnknownFields checks that a future field or a bad level
-// does not stop the file being read: unknown fields are ignored and levels are
-// clamped.
-func TestSessionStoreIgnoresUnknownFields(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "settings.json.session.json")
-	data := `{"activeScene":"scene-1","fromTheFuture":{"x":1},"sources":[{"uri":"https://example.test/a.m3u8","volume":2,"colour":"red"}],"scenes":[{"id":"scene-1","name":"A","audio":[{"source":"source-1","volume":-1}]}]}`
-	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	got, note := loadSessionStore(path)
-	if note != "" {
-		t.Fatalf("load note = %q, want none", note)
-	}
-	if len(got.Sources) != 1 || got.Sources[0].Volume != 1 {
-		t.Fatalf("source volume = %+v, want clamped to 1", got.Sources)
-	}
-	if len(got.Scenes) != 1 || len(got.Scenes[0].Audio) != 1 || got.Scenes[0].Audio[0].Volume != 0 {
-		t.Fatalf("scene audio = %+v, want clamped to 0", got.Scenes)
-	}
-}
-
-// TestSessionStoreMissingIsFirstRun checks that a missing file is not a note.
-func TestSessionStoreMissingIsFirstRun(t *testing.T) {
-	got, note := loadSessionStore(filepath.Join(t.TempDir(), "absent.json"))
-	if note != "" {
-		t.Fatalf("missing file note = %q, want none", note)
-	}
-	if len(got.Sources) != 0 || len(got.Scenes) != 0 {
-		t.Fatalf("missing file produced %+v, want an empty snapshot", got)
-	}
-}
-
-func TestLoadSessionStoreRejectsTopLevelNullAndDeduplicatesSourceIDs(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.json")
-	if err := os.WriteFile(path, []byte(" \n null \n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, note := loadSessionStore(path); note == "" {
-		t.Error("top-level null was accepted as a writable snapshot")
-	}
-	data := `{"sources":[{"id":"first","uri":" https://example.test/one.mp4 "},
-		{"id":"first","uri":"https://example.test/two.mp4"},
-		{"uri":"https://example.test/three.mp4"},
-		{"id":"muxshift-source-1","uri":"https://example.test/four.mp4"}],
-		"scenes":[{"video":["first","muxshift-source-1"]}]}`
-	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	snap, note := loadSessionStore(path)
-	if note != "" || len(snap.Sources) != 4 {
-		t.Fatalf("load = %+v, note = %q", snap, note)
-	}
-	seen := map[string]bool{}
-	for _, source := range snap.Sources {
-		if source.ID == "" || seen[source.ID] {
-			t.Errorf("missing or repeated source ID %q", source.ID)
-		}
-		seen[source.ID] = true
-	}
-	if snap.Sources[0].ID != "first" || snap.Sources[3].ID != "muxshift-source-1" || snap.Sources[0].URI != "https://example.test/one.mp4" {
-		t.Errorf("the first IDs or trimmed address were not retained: %+v", snap.Sources)
 	}
 }
 

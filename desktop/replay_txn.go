@@ -703,7 +703,8 @@ func (a *appState) settleSeekTxn(txn *seekTxn) error {
 	// same two consecutive samples within tolerance.
 	const settleAttempts = 4
 	const retryAfter = 1200 * time.Millisecond
-	deadline := time.Now().Add(handoverWait)
+	wait := a.runtimeConfig.handoverWait
+	deadline := time.Now().Add(wait)
 	issued := make([]time.Time, len(txn.steps))
 	attempts := make([]int, len(txn.steps))
 	for i := range issued {
@@ -817,7 +818,7 @@ func (a *appState) settleSeekTxn(txn *seekTxn) error {
 				return fmt.Errorf("%s could not settle at %s: it still reports %s, the position it opened at. The target is authorised, but this player could not report it; nothing was switched",
 					a.name(txn.steps[failed].item), txn.steps[failed].offset, frames[failed].position)
 			}
-			return fmt.Errorf("did not settle on the target within %s: %s", handoverWait, short)
+			return fmt.Errorf("did not settle on the target within %s: %s", wait, short)
 		}
 		time.Sleep(60 * time.Millisecond)
 	}
@@ -865,7 +866,8 @@ func readSeekFrame(player desktopPlayer) seekFrame {
 // waitSeekPlayers gives every replacement the same handover budget a single
 // switch has, and says which one did not make it.
 func (a *appState) waitSeekPlayers(txn *seekTxn) error {
-	deadline := time.Now().Add(handoverWait)
+	wait := a.runtimeConfig.handoverWait
+	deadline := time.Now().Add(wait)
 	for {
 		// An entry's evidence is confirmed while the replacements wait for their
 		// first picture. The wait can last seconds, and a source that moved in
@@ -903,7 +905,7 @@ func (a *appState) waitSeekPlayers(txn *seekTxn) error {
 			return nil
 		}
 		if !time.Now().Before(deadline) {
-			return fmt.Errorf("%s did not show a picture within %s", pending, handoverWait)
+			return fmt.Errorf("%s did not show a picture within %s", pending, wait)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}

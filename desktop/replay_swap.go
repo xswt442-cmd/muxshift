@@ -81,7 +81,7 @@ func (a *appState) playRecording(it *item, runner *dvrRunner, from time.Duration
 // the two things it has to look at on that thread, the item's generation and the
 // player's state, are read in short main-thread calls.
 func (a *appState) settleReplay(swap *replaySwap) {
-	deadline := time.Now().Add(handoverWait)
+	deadline := time.Now().Add(a.runtimeConfig.handoverWait)
 	for {
 		var current, started bool
 		mygoRunOnMain(func() {

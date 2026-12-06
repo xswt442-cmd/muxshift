@@ -14,6 +14,7 @@ import (
 
 // appState is a Core session plus the players it is mapped onto.
 type appState struct {
+	runtimeConfig
 	stageState
 	playerLifecycle
 	replayState
@@ -533,7 +534,7 @@ func newAppState(uris []string) (*appState, error) {
 // before the first source is opened: a remembered level and mute are installed
 // while the source is added, and applying them afterwards would let a source
 // speak at the default volume for a frame before its own level came back.
-func newAppStateWithSettings(uris []string, loaded settings) (*appState, error) {
+func newAppStateWithSettings(uris []string, loaded settings, configs ...runtimeConfig) (*appState, error) {
 	// The command line decides which sources exist; the settings file only
 	// carries their sound, so a remembered address never opens anything.
 	session := core.NewSession("desktop")
@@ -545,7 +546,7 @@ func newAppStateWithSettings(uris []string, loaded settings) (*appState, error) 
 	if err != nil {
 		return nil, err
 	}
-	app := newAppShell(session, scene.ID, output.ID, loaded)
+	app := newAppShell(session, scene.ID, output.ID, loaded, configs...)
 	for _, uri := range uris {
 		it, err := app.addFrom(uri, originCommandLine)
 		if err != nil {
@@ -588,7 +589,7 @@ func newAppStateWithSettings(uris []string, loaded settings) (*appState, error) 
 // start needs, and the shell's opening layout (scenes on the left, the console
 // under the picture, every panel of it visible). Both the command-line start and
 // the saved-session start grow from here, so a restored window looks the same.
-func newAppShell(session *core.Session, scene core.SceneID, output core.OutputID, loaded settings) *appState {
+func newAppShell(session *core.Session, scene core.SceneID, output core.OutputID, loaded settings, configs ...runtimeConfig) *appState {
 	app := &appState{stageState: stageState{
 		session: session,
 		scene:   scene,
@@ -602,7 +603,10 @@ func newAppShell(session *core.Session, scene core.SceneID, output core.OutputID
 		settingsDraft:   cloneSettings(loaded),
 		settingsSection: "General",
 		settingsTrusted: true,
-	}}
+	}, runtimeConfig: defaultRuntimeConfig()}
+	if len(configs) != 0 {
+		app.runtimeConfig = configs[0]
+	}
 	app.navWidth = 236
 	app.navUp = true
 	app.editingShell = true

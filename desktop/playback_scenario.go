@@ -6,16 +6,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
-	"github.com/xswt442-cmd/muxshift/core"
-	"github.com/xswt442-cmd/muxshift/core/dvr"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/xswt442-cmd/muxshift/core"
+	"github.com/xswt442-cmd/muxshift/core/dvr"
 )
 
 // This file groups the scenario entry points in this domain. It was merged from background_scenario.go, budget_scenario.go, contract_scenario.go, crash_scenario.go, faults_scenario.go, frames_scenario.go, interleave_scenario.go, lease_scenario.go, lifecycle_scenario.go, matrix_scenario.go, midjoin_scenario.go, offline_scenario.go, playthrough_scenario.go, probeclose_scenario.go.
@@ -163,8 +164,9 @@ func budgetBody(window *mygo.Window, a *appState, dir string) {
 			check(a.budget == a.flagBudget || a.budget.RetentionSeconds == a.flagBudget.RetentionSeconds,
 				"with a flag the command line decides the budget")
 		}
-		check(dvrRetention == time.Duration(a.budget.RetentionSeconds)*time.Second && dvrMaxBytes == a.budget.MaxBytes &&
-			dvrRecordingBytes == a.budget.RecordingBytes,
+		check(a.runtimeConfig.dvrRetention == time.Duration(a.budget.RetentionSeconds)*time.Second &&
+			a.runtimeConfig.dvrMaxBytes == a.budget.MaxBytes &&
+			a.runtimeConfig.dvrRecordingBytes == a.budget.RecordingBytes,
 			"the buffer is built from the budget in force")
 
 		// Apply a new budget exactly as the page does: draft, validate, write.
@@ -178,7 +180,8 @@ func budgetBody(window *mygo.Window, a *appState, dir string) {
 			logf(scenario, "could not read back %s: %v", a.settingsPath, err)
 		}
 		logf(scenario, "after apply: %s from %s", a.budget.line(), a.budgetFrom)
-		check(dvrRecordingBytes == a.budget.RecordingBytes && dvrMaxBytes == a.budget.MaxBytes,
+		check(a.runtimeConfig.dvrRecordingBytes == a.budget.RecordingBytes &&
+			a.runtimeConfig.dvrMaxBytes == a.budget.MaxBytes,
 			"the buffer follows the budget the page just applied")
 		logf(scenario, "checks failed: %d", failures)
 		a.release()
@@ -200,7 +203,8 @@ func runContract(window *mygo.Window, a *appState, dir string) {
 	step(window, a, dir, scenario, "1-live.png", "the live source before the buffer is cut", nil)
 
 	bufferDir := a.dvrDirFor("contract")
-	runner, err := startDVR(it.uri, dvrFromMedia(bufferDir, a.dvrRecordingsDirFor("contract"), dvrRetention, dvrMaxBytes, dvrRecordingBytes, it.source.ID))
+	runner, err := startDVR(it.uri, dvrFromMedia(bufferDir, a.dvrRecordingsDirFor("contract"),
+		a.runtimeConfig.dvrRetention, a.runtimeConfig.dvrMaxBytes, a.runtimeConfig.dvrRecordingBytes, it.source.ID))
 	if err != nil {
 		logf(scenario, "open the buffer: %v", err)
 		return
@@ -396,7 +400,7 @@ func crashBody(window *mygo.Window, a *appState, dir string) {
 	// process no longer holds.
 	runner, err := startDVR(it.uri, dvrFromMedia(
 		a.dvrDirFor("crash"), a.dvrRecordingsDirFor("crash"),
-		120*time.Second, 0, dvrRecordingBytes, it.source.ID))
+		120*time.Second, 0, a.runtimeConfig.dvrRecordingBytes, it.source.ID))
 	if err != nil {
 		logf(scenario, "open the buffer: %v", err)
 		return
@@ -535,7 +539,7 @@ func faultRunner(a *appState, dir string, index int, scenario string) (*dvrRunne
 	}
 	runner, err := startDVR(it.uri, dvrFromMedia(
 		filepath.Join(dir, scenario, "segments"), filepath.Join(dir, scenario, "recordings"),
-		120*time.Second, 0, dvrRecordingBytes, it.source.ID))
+		120*time.Second, 0, a.runtimeConfig.dvrRecordingBytes, it.source.ID))
 	if err != nil {
 		logf("faults", "%s: open the buffer: %v", scenario, err)
 		return nil, noop
@@ -707,7 +711,7 @@ func interleaveBody(window *mygo.Window, a *appState, dir string) {
 	for index := 0; index < 2; index++ {
 		name := "interleave-" + shortName(index)
 		runner, err := startDVR(uris[index], dvrFromMedia(
-			a.dvrDirFor(name), a.dvrRecordingsDirFor(name), dvrRetention, 0, 0, a.items[index].source.ID))
+			a.dvrDirFor(name), a.dvrRecordingsDirFor(name), a.runtimeConfig.dvrRetention, 0, 0, a.items[index].source.ID))
 		if err != nil {
 			logf(scenario, "source %d: open the buffer: %v", index+1, err)
 			return
@@ -1515,7 +1519,7 @@ func attachMidFlight(a *appState, dir, scenario string) (flight *midFlight, fini
 	}
 	runner, err := startDVR(it.uri, dvrFromMedia(
 		filepath.Join(dir, "segments"), filepath.Join(dir, "recordings"),
-		120*time.Second, 0, dvrRecordingBytes, it.source.ID))
+		120*time.Second, 0, a.runtimeConfig.dvrRecordingBytes, it.source.ID))
 	if err != nil {
 		logf(scenario, "open the buffer: %v", err)
 		return nil, finish
@@ -1692,7 +1696,7 @@ func offlineBody(window *mygo.Window, a *appState, dir string) {
 
 	runner, err := startDVR(source.uri, dvrFromMedia(
 		a.dvrDirFor("offline"), a.dvrRecordingsDirFor("offline"),
-		dvrRetention, 0, dvrRecordingBytes, source.source.ID))
+		a.runtimeConfig.dvrRetention, 0, a.runtimeConfig.dvrRecordingBytes, source.source.ID))
 	if err != nil {
 		logf(scenario, "open the buffer: %v", err)
 		return

@@ -4,11 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/egoist/mygo/ui"
-	"github.com/xswt442-cmd/muxshift/core"
-	"github.com/xswt442-cmd/muxshift/core/align"
-	"github.com/xswt442-cmd/muxshift/core/dvr"
-	"github.com/xswt442-cmd/muxshift/core/hls"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +14,12 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/xswt442-cmd/muxshift/core"
+	"github.com/xswt442-cmd/muxshift/core/align"
+	"github.com/xswt442-cmd/muxshift/core/dvr"
+	"github.com/xswt442-cmd/muxshift/core/hls"
 )
 
 // These tests were grouped from alignreport_test.go, anchor_epoch_test.go, dvr_read_test.go, dvrusage_test.go, replay_clock_test.go, replay_enter_test.go, replay_enter_txn_test.go, replay_entry_test.go, replay_report_test.go, replay_seek_test.go, replay_txn_test.go, replay_wiring_test.go, timebase_test.go.
@@ -2777,9 +2778,9 @@ func TestSeekTxnRollsBackWhenTheStateMovesBeforeTheCommit(t *testing.T) {
 
 func TestSeekTxnRollsBackWhenAPlayerNeverShows(t *testing.T) {
 	session, opened := seekTxnFixture(t)
-	previous := handoverWait
-	handoverWait = 150 * time.Millisecond
-	t.Cleanup(func() { handoverWait = previous })
+	previous := session.app.runtimeConfig.handoverWait
+	session.app.runtimeConfig.handoverWait = 150 * time.Millisecond
+	t.Cleanup(func() { session.app.runtimeConfig.handoverWait = previous })
 	session.app.seekStarted = func(desktopPlayer) bool { return false }
 	if err := session.app.startSeekTxn(session.items, 6*time.Second); err != nil {
 		t.Fatalf("starting: %v", err)
@@ -2826,9 +2827,9 @@ func TestSeekTxnSettlesAPositionInsideTheFile(t *testing.T) {
 
 func TestSeekTxnRollsBackWhenAPlayerNeverSettles(t *testing.T) {
 	session, opened := seekTxnFixture(t)
-	previous := handoverWait
-	handoverWait = 300 * time.Millisecond
-	t.Cleanup(func() { handoverWait = previous })
+	previous := session.app.runtimeConfig.handoverWait
+	session.app.runtimeConfig.handoverWait = 300 * time.Millisecond
+	t.Cleanup(func() { session.app.runtimeConfig.handoverWait = previous })
 	session.app.openSeek = func(recording dvr.Recording) (desktopPlayer, error) {
 		// A player that opens and draws but never moves.
 		player := &fakeSeekPlayer{name: recording.FileName(), ready: true}
@@ -3225,9 +3226,9 @@ func TestSettleSeekRetriesAnIgnoredRequest(t *testing.T) {
 // that drops every request is a failed landing, not a longer wait.
 func TestSettleSeekGivesUpAfterTheBudget(t *testing.T) {
 	session, _ := seekTxnFixture(t)
-	previous := handoverWait
-	handoverWait = 300 * time.Millisecond
-	t.Cleanup(func() { handoverWait = previous })
+	previous := session.app.runtimeConfig.handoverWait
+	session.app.runtimeConfig.handoverWait = 300 * time.Millisecond
+	t.Cleanup(func() { session.app.runtimeConfig.handoverWait = previous })
 
 	player := &fakeSeekPlayer{ready: true, honourSeek: true, ignoreSeeks: 100}
 	err := session.app.settleSeekTxn(settleTxnFor(session, player, time.Second))
@@ -3248,9 +3249,9 @@ func TestSettleSeekGivesUpAfterTheBudget(t *testing.T) {
 // shows as an execution refusal rather than a wrong window.
 func TestSettleSeekTellsAMissedTargetFromAnUnreportableOne(t *testing.T) {
 	session, _ := seekTxnFixture(t)
-	previous := handoverWait
-	handoverWait = 300 * time.Millisecond
-	t.Cleanup(func() { handoverWait = previous })
+	previous := session.app.runtimeConfig.handoverWait
+	session.app.runtimeConfig.handoverWait = 300 * time.Millisecond
+	t.Cleanup(func() { session.app.runtimeConfig.handoverWait = previous })
 
 	player := &fakeSeekPlayer{ready: true, honourSeek: true, missBy: 500 * time.Millisecond}
 	err := session.app.settleSeekTxn(settleTxnFor(session, player, time.Second))
@@ -3421,9 +3422,9 @@ func TestAStoppedTransactionDoesNotTouchAQueuedStep(t *testing.T) {
 
 	queued := make(chan func(), 1)
 	session.app.seekMain = func(fn func()) { queued <- fn }
-	previousWait := handoverWait
-	handoverWait = 200 * time.Millisecond
-	defer func() { handoverWait = previousWait }()
+	previousWait := session.app.runtimeConfig.handoverWait
+	session.app.runtimeConfig.handoverWait = 200 * time.Millisecond
+	defer func() { session.app.runtimeConfig.handoverWait = previousWait }()
 	err := session.app.settleSeekTxn(txn)
 	if err == nil || !strings.Contains(err.Error(), "did not run the seek step") {
 		t.Fatalf("a step the session never ran produced %v", err)
@@ -3458,9 +3459,9 @@ func TestAStopWaitsForAStepThatIsUsingItsPlayer(t *testing.T) {
 	}
 	txn := settleTxnFor(session, player, time.Second)
 	session.app.seek = txn
-	previousWait := handoverWait
-	handoverWait = 5 * time.Second
-	defer func() { handoverWait = previousWait }()
+	previousWait := session.app.runtimeConfig.handoverWait
+	session.app.runtimeConfig.handoverWait = 5 * time.Second
+	defer func() { session.app.runtimeConfig.handoverWait = previousWait }()
 
 	done := make(chan struct{})
 	go func() {
@@ -3512,9 +3513,9 @@ func TestAStopWaitsForAPictureCheckThatIsReading(t *testing.T) {
 	// Use the player's own answer: this test is about reading it under the
 	// lock, not about the seam that stands in for a picture.
 	session.app.seekStarted = nil
-	previousWait := handoverWait
-	handoverWait = 10 * time.Second
-	defer func() { handoverWait = previousWait }()
+	previousWait := session.app.runtimeConfig.handoverWait
+	session.app.runtimeConfig.handoverWait = 10 * time.Second
+	defer func() { session.app.runtimeConfig.handoverWait = previousWait }()
 
 	checked := make(chan error, 1)
 	go func() { checked <- session.app.waitSeekPlayers(txn) }()
@@ -3598,9 +3599,9 @@ func TestAFailedPictureWaitStopsAskingForFrames(t *testing.T) {
 	txn := settleTxnFor(session, player, time.Second)
 	session.app.seek = txn
 	session.app.seekStarted = nil
-	previousWait := handoverWait
-	handoverWait = 400 * time.Millisecond
-	defer func() { handoverWait = previousWait }()
+	previousWait := session.app.runtimeConfig.handoverWait
+	session.app.runtimeConfig.handoverWait = 400 * time.Millisecond
+	defer func() { session.app.runtimeConfig.handoverWait = previousWait }()
 
 	if err := session.app.waitSeekPlayers(txn); err == nil {
 		t.Fatal("the picture never arrived, yet the check passed")

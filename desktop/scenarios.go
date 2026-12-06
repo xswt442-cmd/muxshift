@@ -51,7 +51,7 @@ func scenarioName() string {
 	return activeScenario
 }
 
-func validateScenarioRun() error {
+func validateScenarioRun(runtime *runtimeConfig) error {
 	if !scenarioActive() {
 		return nil
 	}
@@ -62,7 +62,7 @@ func validateScenarioRun() error {
 		if activeScenario != "probeclose" {
 			return fmt.Errorf("-scenario-decoder only goes with -scenario probeclose")
 		}
-		decodeProgram = scenarioDecoder
+		runtime.decodeProgram = scenarioDecoder
 	}
 	if outageMode != "server" && outageMode != "publisher" {
 		return fmt.Errorf("-scenario-outage is server or publisher, not %q", outageMode)

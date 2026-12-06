@@ -6,10 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
-	"github.com/xswt442-cmd/muxshift/core"
-	"github.com/xswt442-cmd/muxshift/core/dvr"
 	"io"
 	"log"
 	"math"
@@ -20,6 +16,11 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/xswt442-cmd/muxshift/core"
+	"github.com/xswt442-cmd/muxshift/core/dvr"
 )
 
 // This file groups the scenario entry points in this domain. It was merged from common_scenario.go, editing_scenario.go, final_scenario.go, mixer_scenario.go, mutehold_scenario.go, scenario_scene.go, scenario_support.go, scenarios.go, sourcememory_scenario.go, sources_scenario.go, swap_scenario.go, swap_two_scenario.go.
@@ -77,7 +78,7 @@ func commonBody(window *mygo.Window, a *appState, dir string) {
 	for index := 0; index < 2; index++ {
 		name := fmt.Sprintf("source-%d", index+1)
 		runner, err := startDVR(uris[index], dvrFromMedia(
-			a.dvrDirFor(name), a.dvrRecordingsDirFor(name), dvrRetention, 0, 0, a.items[index].source.ID))
+			a.dvrDirFor(name), a.dvrRecordingsDirFor(name), a.runtimeConfig.dvrRetention, 0, 0, a.items[index].source.ID))
 		if err != nil {
 			logf(scenario, "source %d: open the buffer: %v", index+1, err)
 			return
@@ -752,7 +753,7 @@ func finalBody(window *mygo.Window, a *appState, dir string) {
 	for index := 0; index < 2; index++ {
 		name := fmt.Sprintf("source-%d", index+1)
 		runner, err := startDVR(uris[index], dvrFromMedia(
-			a.dvrDirFor(name), a.dvrRecordingsDirFor(name), dvrRetention, 0, 0, a.items[index].source.ID))
+			a.dvrDirFor(name), a.dvrRecordingsDirFor(name), a.runtimeConfig.dvrRetention, 0, 0, a.items[index].source.ID))
 		if err != nil {
 			logf(scenario, "source %d: open the buffer: %v", index+1, err)
 			return
@@ -1094,7 +1095,7 @@ func finalRunner(a *appState, dir, name, playlist, source string) (*dvrRunner, f
 func finalRunnerOn(a *appState, dir, name, uri string, source core.SourceID) (*dvrRunner, func()) {
 	runner, err := startDVR(uri, dvrFromMedia(
 		filepath.Join(dir, name, "segments"), filepath.Join(dir, name, "recordings"),
-		120*time.Second, 0, dvrRecordingBytes, source))
+		120*time.Second, 0, a.runtimeConfig.dvrRecordingBytes, source))
 	if err != nil {
 		logf("final", "%s: open the buffer: %v", name, err)
 		return nil, func() {}
@@ -2865,7 +2866,8 @@ func swapBody(window *mygo.Window, a *appState, dir string) {
 	}
 	bufferDir := filepath.Join(dir, "segments")
 	recordingsDir := filepath.Join(dir, "recordings")
-	runner, err := startDVR(it.uri, dvrFromMedia(bufferDir, recordingsDir, 40*time.Second, 0, dvrRecordingBytes, it.source.ID))
+	runner, err := startDVR(it.uri, dvrFromMedia(bufferDir, recordingsDir,
+		40*time.Second, 0, a.runtimeConfig.dvrRecordingBytes, it.source.ID))
 	if err != nil {
 		logf(scenario, "open the buffer: %v", err)
 		return
@@ -2959,13 +2961,13 @@ func swapBody(window *mygo.Window, a *appState, dir string) {
 
 	// 3. A player that never shows a picture is rolled back and its file given
 	// back; the picture and the lease the item already had stay.
-	oldWait := handoverWait
-	handoverWait = 1200 * time.Millisecond
+	oldWait := a.runtimeConfig.handoverWait
+	a.runtimeConfig.handoverWait = 1200 * time.Millisecond
 	a.replayStarted = func(*ui.VideoPlayer) bool { return false }
 	errLate := a.playRecording(it, runner, base+6*time.Second)
 	time.Sleep(2 * time.Second)
 	a.replayStarted = nil
-	handoverWait = oldWait
+	a.runtimeConfig.handoverWait = oldWait
 	open, given = a.leaseStats()
 	logf(scenario, "timeout switch: err=%v | still showing %v | leases open=%d given=%d",
 		errLate, replayLine(it), open, given)
@@ -3025,7 +3027,7 @@ func swapBody(window *mygo.Window, a *appState, dir string) {
 	// became the item's player, is closed and given back by this close alone; a
 	// rollback that is still waiting finds that work done.
 	held := showing(it)
-	handoverWait = 5 * time.Second
+	a.runtimeConfig.handoverWait = 5 * time.Second
 	a.replayStarted = func(*ui.VideoPlayer) bool { return false }
 	if err := a.playRecording(it, runner, base+8*time.Second); err != nil {
 		logf(scenario, "switch before the close: %v", err)
@@ -3034,7 +3036,7 @@ func swapBody(window *mygo.Window, a *appState, dir string) {
 	a.close(it)
 	time.Sleep(500 * time.Millisecond)
 	a.replayStarted = nil
-	handoverWait = oldWait
+	a.runtimeConfig.handoverWait = oldWait
 	open, given = a.leaseStats()
 	var heldErr error
 	if held != nil {
@@ -3145,7 +3147,7 @@ func swapTwoBody(window *mygo.Window, a *appState, dir string) {
 	}
 	runner, err := startDVR(second.uri, dvrFromMedia(
 		filepath.Join(dir, "segments2"), filepath.Join(dir, "recordings2"),
-		40*time.Second, 0, dvrRecordingBytes, second.source.ID))
+		40*time.Second, 0, a.runtimeConfig.dvrRecordingBytes, second.source.ID))
 	if err != nil {
 		logf(scenario, "open the buffer: %v", err)
 		return

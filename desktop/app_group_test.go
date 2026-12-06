@@ -5,9 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/egoist/mygo/ui"
-	"github.com/xswt442-cmd/muxshift/core"
-	"github.com/xswt442-cmd/muxshift/core/hls"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +16,10 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/xswt442-cmd/muxshift/core"
+	"github.com/xswt442-cmd/muxshift/core/hls"
 )
 
 // These tests were grouped from addsource_test.go, background_test.go, controller_test.go, handoff_extra_test.go, handoff_test.go, import_frame_test.go, import_rollback_test.go, live_test.go, mediakind_test.go, player_test.go, probe_cancel_test.go, redact_test.go, settings_dvr_test.go, settings_test.go, shortcut_test.go, sourcememory_test.go.
@@ -1740,9 +1741,8 @@ func TestCancellingADecodeEndsTheChild(t *testing.T) {
 		t.Skip("go is not on PATH, so the helper cannot be built")
 	}
 	bin := stallProgram(t)
-	old := decodeProgram
-	decodeProgram = bin
-	t.Cleanup(func() { decodeProgram = old })
+	runtime := defaultRuntimeConfig()
+	runtime.decodeProgram = bin
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1750,7 +1750,7 @@ func TestCancellingADecodeEndsTheChild(t *testing.T) {
 	done := make(chan error, 1)
 	started := time.Now()
 	go func() {
-		_, err := decodeEnvelope(ctx, "capture.wav", 0, time.Second, func(pid int) {
+		_, err := decodeEnvelope(ctx, runtime.decodeProgram, "capture.wav", 0, time.Second, func(pid int) {
 			pids <- pid
 		}, nil)
 		done <- err
@@ -1833,9 +1833,8 @@ func TestTheDecoderRecordIsClearedWhenItEnds(t *testing.T) {
 		t.Skip("go is not on PATH, so the helper cannot be built")
 	}
 	bin := stallProgram(t)
-	old := decodeProgram
-	decodeProgram = bin
-	t.Cleanup(func() { decodeProgram = old })
+	runtime := defaultRuntimeConfig()
+	runtime.decodeProgram = bin
 
 	app := &appState{stageState: stageState{
 		sync: newSyncState(),
@@ -1845,7 +1844,7 @@ func TestTheDecoderRecordIsClearedWhenItEnds(t *testing.T) {
 	done := make(chan error, 1)
 	started := time.Now()
 	go func() {
-		_, err := decodeEnvelope(ctx, "capture.wav", 0, time.Second, app.noteProbeChild, app.clearProbeChild)
+		_, err := decodeEnvelope(ctx, runtime.decodeProgram, "capture.wav", 0, time.Second, app.noteProbeChild, app.clearProbeChild)
 		done <- err
 	}()
 
@@ -1879,9 +1878,8 @@ func TestAnEndedDecoderLeavesARunningOneRecorded(t *testing.T) {
 		t.Skip("go is not on PATH, so the helper cannot be built")
 	}
 	bin := stallProgram(t)
-	old := decodeProgram
-	decodeProgram = bin
-	t.Cleanup(func() { decodeProgram = old })
+	runtime := defaultRuntimeConfig()
+	runtime.decodeProgram = bin
 
 	app := &appState{stageState: stageState{
 		sync: newSyncState(),
@@ -1891,7 +1889,7 @@ func TestAnEndedDecoderLeavesARunningOneRecorded(t *testing.T) {
 	firstDone := make(chan error, 1)
 	firstPid := make(chan int, 1)
 	go func() {
-		_, err := decodeEnvelope(firstCtx, "capture.wav", 0, time.Second, func(pid int) {
+		_, err := decodeEnvelope(firstCtx, runtime.decodeProgram, "capture.wav", 0, time.Second, func(pid int) {
 			firstPid <- pid
 			app.noteProbeChild(pid)
 		}, app.clearProbeChild)
@@ -1909,7 +1907,7 @@ func TestAnEndedDecoderLeavesARunningOneRecorded(t *testing.T) {
 	secondDone := make(chan error, 1)
 	secondPid := make(chan int, 1)
 	go func() {
-		_, err := decodeEnvelope(secondCtx, "capture.wav", 0, time.Second, func(pid int) {
+		_, err := decodeEnvelope(secondCtx, runtime.decodeProgram, "capture.wav", 0, time.Second, func(pid int) {
 			secondPid <- pid
 			app.noteProbeChild(pid)
 		}, app.clearProbeChild)
@@ -2108,18 +2106,17 @@ func TestAnImpossibleFlagIsRefused(t *testing.T) {
 		}
 	}
 
-	oldRetention, oldMax, oldRecording := dvrRetention, dvrMaxBytes, dvrRecordingBytes
-	t.Cleanup(func() { dvrRetention, dvrMaxBytes, dvrRecordingBytes = oldRetention, oldMax, oldRecording })
 	a := &appState{replayState: replayState{
 		budgetFlags: map[string]bool{"dvr-retention": true},
 		flagBudget:  flags,
-	}}
+	}, runtimeConfig: defaultRuntimeConfig()}
 	a.settings = fromFile
+	retention := a.runtimeConfig.dvrRetention
 	if err := a.resolveBudget(); err == nil {
 		t.Fatal("resolveBudget accepted a budget that cannot run")
 	}
-	if dvrRetention != oldRetention {
-		t.Fatalf("a refused budget changed the running retention to %s", dvrRetention)
+	if a.runtimeConfig.dvrRetention != retention {
+		t.Fatalf("a refused budget changed the running retention to %s", a.runtimeConfig.dvrRetention)
 	}
 }
 
@@ -2164,16 +2161,13 @@ func TestDVRBudgetSurvivesTheFile(t *testing.T) {
 }
 
 // TestResolveBudgetReachesTheBuffer proves applying settings changes what the
-// next buffer would get, through the same globals the scenarios and startDVR
-// read.
+// next buffer would get, through the same runtime config the scenarios and
+// startDVR read.
 func TestResolveBudgetReachesTheBuffer(t *testing.T) {
-	oldRetention, oldMax, oldRecording := dvrRetention, dvrMaxBytes, dvrRecordingBytes
-	t.Cleanup(func() { dvrRetention, dvrMaxBytes, dvrRecordingBytes = oldRetention, oldMax, oldRecording })
-
 	a := &appState{replayState: replayState{
 		budgetFlags: map[string]bool{},
 		flagBudget:  dvrBudget{RetentionSeconds: 60, RecordingBytes: 256 << 20},
-	}}
+	}, runtimeConfig: defaultRuntimeConfig()}
 	a.settings = defaultSettings()
 	a.settings.DVR = dvrBudget{RetentionSeconds: 180, MaxBytes: 0, RecordingBytes: 2 << 30}
 	if err := a.resolveBudget(); err != nil {
@@ -2182,8 +2176,9 @@ func TestResolveBudgetReachesTheBuffer(t *testing.T) {
 	if a.budget.RetentionSeconds != 180 || a.budget.RecordingBytes != 2<<30 {
 		t.Fatalf("the budget in force is %+v", a.budget)
 	}
-	if dvrRetention != 180*time.Second || dvrRecordingBytes != 2<<30 || dvrMaxBytes != 0 {
-		t.Fatalf("the buffer would run with %s/%d/%d, want the settings file's values", dvrRetention, dvrMaxBytes, dvrRecordingBytes)
+	if a.runtimeConfig.dvrRetention != 180*time.Second || a.runtimeConfig.dvrRecordingBytes != 2<<30 || a.runtimeConfig.dvrMaxBytes != 0 {
+		t.Fatalf("the buffer would run with %s/%d/%d, want the settings file's values",
+			a.runtimeConfig.dvrRetention, a.runtimeConfig.dvrMaxBytes, a.runtimeConfig.dvrRecordingBytes)
 	}
 
 	a.budgetFlags = map[string]bool{"dvr-recording-bytes": true}
@@ -2191,8 +2186,8 @@ func TestResolveBudgetReachesTheBuffer(t *testing.T) {
 	if err := a.resolveBudget(); err != nil {
 		t.Fatalf("resolve with a zero flag: %v", err)
 	}
-	if dvrRecordingBytes != 0 || !strings.Contains(a.budgetFrom, "-dvr-recording-bytes") {
-		t.Fatalf("an explicit zero did not win: %d from %q", dvrRecordingBytes, a.budgetFrom)
+	if a.runtimeConfig.dvrRecordingBytes != 0 || !strings.Contains(a.budgetFrom, "-dvr-recording-bytes") {
+		t.Fatalf("an explicit zero did not win: %d from %q", a.runtimeConfig.dvrRecordingBytes, a.budgetFrom)
 	}
 }
 
@@ -2201,9 +2196,6 @@ func TestResolveBudgetReachesTheBuffer(t *testing.T) {
 // fails leaves the settings and the budget agreeing with each other instead of
 // the page describing a budget the buffer never got.
 func TestApplyResolvesTheBudgetEvenWhenTheSaveFails(t *testing.T) {
-	oldRetention, oldMax, oldRecording := dvrRetention, dvrMaxBytes, dvrRecordingBytes
-	t.Cleanup(func() { dvrRetention, dvrMaxBytes, dvrRecordingBytes = oldRetention, oldMax, oldRecording })
-
 	session := core.NewSession("budget apply test")
 	scene, err := session.AddScene("main")
 	if err != nil {
@@ -2230,6 +2222,7 @@ func TestApplyResolvesTheBudgetEvenWhenTheSaveFails(t *testing.T) {
 			budgetFlags: map[string]bool{},
 			flagBudget:  dvrBudget{RetentionSeconds: 60, RecordingBytes: 256 << 20},
 		},
+		runtimeConfig: defaultRuntimeConfig(),
 	}
 	a.settingsDraft = a.settings
 	a.settingsDraft.DVR = dvrBudget{RetentionSeconds: 120, MaxBytes: 0, RecordingBytes: 64 << 20}
@@ -2242,8 +2235,9 @@ func TestApplyResolvesTheBudgetEvenWhenTheSaveFails(t *testing.T) {
 		t.Fatalf("the applied settings ask for %d but the budget in force is %d",
 			a.settings.DVR.RecordingBytes, a.budget.RecordingBytes)
 	}
-	if dvrRecordingBytes != 64<<20 || dvrRetention != 120*time.Second {
-		t.Fatalf("the buffer would run with %s/%d, want the applied budget", dvrRetention, dvrRecordingBytes)
+	if a.runtimeConfig.dvrRecordingBytes != 64<<20 || a.runtimeConfig.dvrRetention != 120*time.Second {
+		t.Fatalf("the buffer would run with %s/%d, want the applied budget",
+			a.runtimeConfig.dvrRetention, a.runtimeConfig.dvrRecordingBytes)
 	}
 }
 

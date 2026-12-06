@@ -1010,9 +1010,9 @@ func (a *appState) resolveBudgetFor(st settings) error {
 	}
 	a.budget = effective
 	a.budgetFrom = from
-	dvrRetention = time.Duration(a.budget.RetentionSeconds) * time.Second
-	dvrMaxBytes = a.budget.MaxBytes
-	dvrRecordingBytes = a.budget.RecordingBytes
+	a.runtimeConfig.dvrRetention = time.Duration(a.budget.RetentionSeconds) * time.Second
+	a.runtimeConfig.dvrMaxBytes = a.budget.MaxBytes
+	a.runtimeConfig.dvrRecordingBytes = a.budget.RecordingBytes
 	log.Printf("dvr: budget %s from %s", a.budget.line(), a.budgetFrom)
 	return nil
 }

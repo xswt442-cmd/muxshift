@@ -5,14 +5,15 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/egoist/mygo"
-	"github.com/xswt442-cmd/muxshift/core"
-	"github.com/xswt442-cmd/muxshift/core/dvr"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/xswt442-cmd/muxshift/core"
+	"github.com/xswt442-cmd/muxshift/core/dvr"
 )
 
 // This file groups the scenario entry points in this domain. It was merged from replay_scenario.go, replaybuffers_scenario.go, replayui_scenario.go, scenario_dvr.go, scenario_playback.go, seekclose_scenario.go, seekedge_scenario.go, seekentry_scenario.go, seektxn_scenario.go, sweep_scenario.go.
@@ -236,7 +237,7 @@ func replayBuffersBody(window *mygo.Window, a *appState, dir string) {
 
 	runner, err := startDVR(source.uri, dvrFromMedia(
 		a.dvrDirFor("buffers"), a.dvrRecordingsDirFor("buffers"),
-		dvrRetention, 0, dvrRecordingBytes, source.source.ID))
+		a.runtimeConfig.dvrRetention, 0, a.runtimeConfig.dvrRecordingBytes, source.source.ID))
 	if err != nil {
 		logf(scenario, "open the buffer: %v", err)
 		return
@@ -389,7 +390,7 @@ func replayUIBody(window *mygo.Window, a *appState, dir string) {
 	for index := 0; index < 2; index++ {
 		name := "replayui-" + shortName(index)
 		runner, err := startDVR(uris[index], dvrFromMedia(
-			a.dvrDirFor(name), a.dvrRecordingsDirFor(name), dvrRetention, 0, 0, a.items[index].source.ID))
+			a.dvrDirFor(name), a.dvrRecordingsDirFor(name), a.runtimeConfig.dvrRetention, 0, 0, a.items[index].source.ID))
 		if err != nil {
 			logf(scenario, "source %d: open the buffer: %v", index+1, err)
 			return
@@ -583,7 +584,8 @@ func runDVR(window *mygo.Window, a *appState, dir string) {
 	for index := 0; index < liveCount; index++ {
 		bufferDir := a.dvrDirFor(fmt.Sprintf("source-%d", index+1))
 		recordingsDir := a.dvrRecordingsDirFor(fmt.Sprintf("source-%d", index+1))
-		runner, err := startDVR(uris[index], dvrFromMedia(bufferDir, recordingsDir, dvrRetention, dvrMaxBytes, dvrRecordingBytes, a.items[index].source.ID))
+		runner, err := startDVR(uris[index], dvrFromMedia(bufferDir, recordingsDir,
+			a.runtimeConfig.dvrRetention, a.runtimeConfig.dvrMaxBytes, a.runtimeConfig.dvrRecordingBytes, a.items[index].source.ID))
 		if err != nil {
 			logf(scenario, "source %d: open replay buffer: %v", index+1, err)
 			return
@@ -853,7 +855,7 @@ func runHandoverFail(window *mygo.Window, a *appState, dir string) {
 			it.uri = "http://10.255.255.1/hls/index.m3u8"
 			a.reopenPlayer(it)
 		})
-		wait(handoverWait + 2*time.Second)
+		wait(a.runtimeConfig.handoverWait + 2*time.Second)
 		step(window, a, dir, "handover-fail", "2-kept-previous.png", "after the handover gave up", nil)
 		step(window, a, dir, "handover-fail", "", "reopened onto the working address again", func(a *appState) {
 			it := a.first()
@@ -1141,7 +1143,7 @@ func seekCloseBody(window *mygo.Window, a *appState, dir string) {
 		}
 		name := "seekclose-" + shortName(index)
 		runner, err := startDVR(it.uri, dvrFromMedia(
-			a.dvrDirFor(name), a.dvrRecordingsDirFor(name), dvrRetention, 0, 0, it.source.ID))
+			a.dvrDirFor(name), a.dvrRecordingsDirFor(name), a.runtimeConfig.dvrRetention, 0, 0, it.source.ID))
 		if err != nil {
 			logf(scenario, "source %d: open the buffer: %v", index+1, err)
 			return
@@ -1236,7 +1238,7 @@ func seekEdgeBody(window *mygo.Window, a *appState, dir string) {
 		}
 		name := "seekedge-" + shortName(index)
 		runner, err := startDVR(it.uri, dvrFromMedia(
-			a.dvrDirFor(name), a.dvrRecordingsDirFor(name), dvrRetention, 0, 0, it.source.ID))
+			a.dvrDirFor(name), a.dvrRecordingsDirFor(name), a.runtimeConfig.dvrRetention, 0, 0, it.source.ID))
 		if err != nil {
 			logf(scenario, "source %d: open the buffer: %v", index+1, err)
 			return
@@ -1444,7 +1446,7 @@ func seekEntryBody(window *mygo.Window, a *appState, dir string) {
 	for index, uri := range uris {
 		name := "seekentry-" + shortName(index)
 		runner, err := startDVR(uri, dvrFromMedia(
-			a.dvrDirFor(name), a.dvrRecordingsDirFor(name), dvrRetention, 0, 0, a.items[index].source.ID))
+			a.dvrDirFor(name), a.dvrRecordingsDirFor(name), a.runtimeConfig.dvrRetention, 0, 0, a.items[index].source.ID))
 		if err != nil {
 			logf(scenario, "source %d: open the buffer: %v", index+1, err)
 			return
@@ -1677,7 +1679,7 @@ func seekTxnBody(window *mygo.Window, a *appState, dir string) {
 	for index := 0; index < 2; index++ {
 		name := "seektxn-" + shortName(index)
 		runner, err := startDVR(uris[index], dvrFromMedia(
-			a.dvrDirFor(name), a.dvrRecordingsDirFor(name), dvrRetention, 0, 0, a.items[index].source.ID))
+			a.dvrDirFor(name), a.dvrRecordingsDirFor(name), a.runtimeConfig.dvrRetention, 0, 0, a.items[index].source.ID))
 		if err != nil {
 			logf(scenario, "source %d: open the buffer: %v", index+1, err)
 			return

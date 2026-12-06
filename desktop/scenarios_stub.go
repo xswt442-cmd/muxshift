@@ -30,7 +30,7 @@ func scenarioName() string {
 	return ""
 }
 
-func validateScenarioRun() error {
+func validateScenarioRun(*runtimeConfig) error {
 	return nil
 }
 

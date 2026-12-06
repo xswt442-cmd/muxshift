@@ -137,10 +137,6 @@ func (h *handover) open() bool {
 	return !h.released && h.previous != nil
 }
 
-// handoverWait is how long a replacement may take to show a picture before the
-// handover gives up and keeps the player it was replacing.
-var handoverWait = 10 * time.Second
-
 // armControlsTimer replaces the overlay's one outstanding timer. It is called on
 // the drawing thread; a fired timer is returned there before it may change UI
 // state.
@@ -191,12 +187,7 @@ func runEvery(done <-chan struct{}, interval time.Duration, fn func()) {
 	}
 }
 
-var (
-	dvrDir            = filepath.Join(os.TempDir(), "muxshift-dvr")
-	dvrRetention      = 60 * time.Second
-	dvrMaxBytes       int64
-	dvrRecordingBytes = int64(256 << 20)
-)
+var dvrDir = filepath.Join(os.TempDir(), "muxshift-dvr")
 
 // handOver waits for the replacement player of a reopen to show a picture, then
 // releases the player the reopen kept drawn.
@@ -211,7 +202,8 @@ var (
 // and this task then only releases the player it still owns: the view draws a
 // newer player, so the pointer it was waiting on is not drawn any more.
 func (a *appState) handOver(it *item, generation int, kept *handover) {
-	deadline := time.Now().Add(handoverWait)
+	wait := a.runtimeConfig.handoverWait
+	deadline := time.Now().Add(wait)
 	for {
 		var current, ready bool
 		var playerErr error
@@ -282,14 +274,14 @@ func (a *appState) handOver(it *item, generation int, kept *handover) {
 	// The replacement never started: keep what was drawn and drop the new one.
 	var restored string
 	a.mainDo(func() {
-		restored = a.rollbackHandoverOnMain(it, generation, kept)
+		restored = a.rollbackHandoverOnMain(it, generation, kept, wait)
 	})
 	if restored != "" {
-		log.Printf("handover: %s did not start within %s; kept the previous player and closed the new one", restored, handoverWait)
+		log.Printf("handover: %s did not start within %s; kept the previous player and closed the new one", restored, wait)
 	}
 }
 
-func (a *appState) rollbackHandoverOnMain(it *item, generation int, kept *handover) string {
+func (a *appState) rollbackHandoverOnMain(it *item, generation int, kept *handover, wait time.Duration) string {
 	if it.generation != generation || it.handover != kept || a.closed {
 		return ""
 	}
@@ -309,7 +301,7 @@ func (a *appState) rollbackHandoverOnMain(it *item, generation int, kept *handov
 	if kept.retainState {
 		it.mediaReplaceErr = fmt.Errorf("replacement did not start; kept the previous player")
 	} else {
-		it.openErr = fmt.Errorf("reopen did not start within %s; kept the previous player", handoverWait)
+		it.openErr = fmt.Errorf("reopen did not start within %s; kept the previous player", wait)
 	}
 	a.invalidate()
 	return shortURI(it.uri)
@@ -374,7 +366,7 @@ func needsWake(uri string) bool {
 // for; once the player is replaced or closed the task stops, so it never
 // touches a released player.
 func (a *appState) wakeNetworkPlayer(uri string, player *ui.VideoPlayer, live func() bool) {
-	if player == nil || wakeMode == "none" || !needsWake(uri) {
+	if player == nil || a.runtimeConfig.wakeMode == "none" || !needsWake(uri) {
 		return
 	}
 	go func() {
@@ -414,12 +406,6 @@ func (a *appState) wakeNetworkPlayer(uri string, player *ui.VideoPlayer, live fu
 		}
 	}()
 }
-
-// wakeMode selects whether a network player is nudged into showing its first
-// frame. The nudge is a one-shot compensation at open time; there is no
-// repeating mode because a task that keeps seeking would move the playhead
-// behind the timeline's back. -wake=none records what happens without it.
-var wakeMode = "once"
 
 // replayMode marks a process that was started to play one recording as its only
 // source; the window title and the status line say so.
@@ -902,21 +888,22 @@ func capture(window *mygo.Window, path string) (err error) {
 
 func main() {
 	win.AttachConsole()
+	runtime := defaultRuntimeConfig()
 	var media multiFlag
 	flag.Var(&media, "media", "local file or http(s) address to play; may be repeated")
 	replay := flag.String("replay", "", "play one joined recording as the only source, in a window labelled as a recording")
 	shot := flag.String("shot", "", "write a PNG of the window here and quit")
 	shotDelay := flag.Duration("shot-delay", 6*time.Second, "how long to let the first picture arrive before -shot")
 	trace := flag.Bool("trace", false, "log every player's state twice a second")
-	flag.StringVar(&wakeMode, "wake", wakeMode, "nudge a network player once for its first frame, or none to record what happens without it")
-	flag.DurationVar(&handoverWait, "handover", handoverWait, "how long a reopened player may take to show a picture before the previous one is kept")
+	flag.StringVar(&runtime.wakeMode, "wake", runtime.wakeMode, "nudge a network player once for its first frame, or none to record what happens without it")
+	flag.DurationVar(&runtime.handoverWait, "handover", runtime.handoverWait, "how long a reopened player may take to show a picture before the previous one is kept")
 	settingsFile := flag.String("settings", "", "settings file to read and write; empty uses the per-user configuration directory")
 	frameFlag := flag.String("frame", "", "place the window at x,y,width,height instead of restoring it (a check's starting point)")
 	flag.StringVar(&dvrDir, "dvr-dir", dvrDir, "directory the replay buffer keeps its segments in")
 	handoffPort := flag.Int("handoff-port", 8731, "loopback port the browser extension pairs with; the extension supports 8731 only")
-	flag.DurationVar(&dvrRetention, "dvr-retention", dvrRetention, "how much history the replay buffer keeps")
-	flag.Int64Var(&dvrMaxBytes, "dvr-max-bytes", dvrMaxBytes, "byte limit of the replay buffer; 0 keeps only the retention limit")
-	flag.Int64Var(&dvrRecordingBytes, "dvr-recording-bytes", dvrRecordingBytes,
+	flag.DurationVar(&runtime.dvrRetention, "dvr-retention", runtime.dvrRetention, "how much history the replay buffer keeps")
+	flag.Int64Var(&runtime.dvrMaxBytes, "dvr-max-bytes", runtime.dvrMaxBytes, "byte limit of the replay buffer; 0 keeps only the retention limit")
+	flag.Int64Var(&runtime.dvrRecordingBytes, "dvr-recording-bytes", runtime.dvrRecordingBytes,
 		"bytes of recordings one buffer may keep; 0 means no limit and may fill the disk")
 	showVersion := flag.Bool("version", false, "print the build and exit")
 	silent := flag.Bool("silent", false, "start with the master mute on, for checks that should not play sound")
@@ -936,7 +923,7 @@ func main() {
 	if proxy := win.ApplyProxy(); proxy != "" {
 		log.Printf("proxy: using the Windows Internet Settings proxy %s", proxy)
 	}
-	if err := validateScenarioRun(); err != nil {
+	if err := validateScenarioRun(&runtime); err != nil {
 		log.Fatalf("muxshift-desktop: %v", err)
 	}
 	if *replay != "" {
@@ -1002,10 +989,10 @@ func main() {
 	storeNote := ""
 	if len(media) > 0 {
 		if !scenarioActive() {
-			s, err = newAppStateWithSettings(nil, loaded)
+			s, err = newAppStateWithSettings(nil, loaded, runtime)
 			startupMedia = append([]string(nil), media...)
 		} else {
-			s, err = newAppStateWithSettings(media, loaded)
+			s, err = newAppStateWithSettings(media, loaded, runtime)
 		}
 	} else {
 		snap, note := loadSessionStore(sessionPath)
@@ -1014,9 +1001,9 @@ func main() {
 			log.Printf("session: %s", storeNote)
 		}
 		if !scenarioActive() {
-			s, err = newAppStateFromStoreDeferred(loaded, snap)
+			s, err = newAppStateFromStoreDeferred(loaded, snap, runtime)
 		} else {
-			s, err = newAppStateFromStore(loaded, snap)
+			s, err = newAppStateFromStore(loaded, snap, runtime)
 		}
 	}
 	if err != nil {
@@ -1083,9 +1070,9 @@ func main() {
 	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 	s.budgetFlags = explicit
 	s.flagBudget = dvrBudget{
-		RetentionSeconds: int(dvrRetention / time.Second),
-		MaxBytes:         dvrMaxBytes,
-		RecordingBytes:   dvrRecordingBytes,
+		RetentionSeconds: int(runtime.dvrRetention / time.Second),
+		MaxBytes:         runtime.dvrMaxBytes,
+		RecordingBytes:   runtime.dvrRecordingBytes,
 	}
 	if err := s.resolveBudget(); err != nil {
 		log.Fatalf("muxshift-desktop: %v", err)

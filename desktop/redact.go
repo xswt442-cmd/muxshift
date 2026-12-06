@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/xswt442-cmd/muxshift/core/hls"
+	"github.com/xswt442-cmd/muxshift/desktop/internal/mediauri"
 )
 
 // Addresses reach the window from outside, and some of them carry a credential
@@ -15,9 +15,9 @@ import (
 // the HTTP status. The rule itself lives beside the reader that fetches the
 // stream, so a place that stores a reason uses the same one.
 
-func stripSecrets(address string) string { return hls.StripAddress(address) }
+func stripSecrets(address string) string { return mediauri.Strip(address) }
 
-func redactSecrets(text string) string { return hls.Redact(text) }
+func redactSecrets(text string) string { return mediauri.Redact(text) }
 
 // safeError keeps an error's chain — errors.Is still answers about the error it
 // wraps — while the text the window shows and the log prints has its addresses
@@ -39,7 +39,7 @@ func safeOpenError(err error) error {
 	if err == nil {
 		return nil
 	}
-	redacted := hls.Redact(err.Error())
+	redacted := redactSecrets(err.Error())
 	if redacted == err.Error() {
 		return err
 	}

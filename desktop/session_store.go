@@ -11,19 +11,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
-	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/xswt442-cmd/muxshift/core"
+	"github.com/xswt442-cmd/muxshift/desktop/internal/atomicfile"
+	"github.com/xswt442-cmd/muxshift/desktop/internal/mediauri"
 	"github.com/xswt442-cmd/muxshift/internal/filelock"
 )
 
@@ -803,27 +801,11 @@ func (a *appState) sessionSaveError() string {
 // access material. The source's stable identity and user configuration remain
 // in the snapshot so the UI can request a replacement address after restart.
 func persistentURI(raw string) (string, bool) {
-	raw = strings.TrimSpace(raw)
-	if filepath.IsAbs(raw) {
-		return raw, false
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return "", true
-	}
-	switch strings.ToLower(parsed.Scheme) {
-	case "http", "https":
-		if parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.Contains(raw, "#") {
-			return "", true
-		}
-	default:
-		return "", true
-	}
-	return raw, false
+	return mediauri.PersistentURI(raw)
 }
 
-// saveSessionStore writes and flushes a complete temporary snapshot in the
-// same directory before replacing the target.
+// saveSessionStore validates the location and atomically replaces the target
+// with a complete owner-only snapshot.
 func saveSessionStore(path string, snap storedSession) error {
 	if path == "" {
 		return errors.New("there is no configuration directory to save the session into")
@@ -832,49 +814,7 @@ func saveSessionStore(path string, snap storedSession) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(snap, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	tmp, err := os.CreateTemp(dir, ".session-*.json")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	fail := func(err error) error {
-		tmp.Close()
-		os.Remove(name)
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		return fail(err)
-	}
-	if err := tmp.Sync(); err != nil {
-		return fail(err)
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		return fail(err)
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(name)
-		return err
-	}
-	var renameErr error
-	for attempt := 0; attempt < 10; attempt++ {
-		renameErr = os.Rename(name, path)
-		if renameErr == nil {
-			return nil
-		}
-		const windowsSharingViolation = syscall.Errno(32)
-		if !errors.Is(renameErr, fs.ErrPermission) &&
-			!(runtime.GOOS == "windows" && errors.Is(renameErr, windowsSharingViolation)) {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	os.Remove(name)
-	return renameErr
+	return atomicfile.WriteJSON(path, snap, 0o600)
 }
 
 // loadSessionStore reads a snapshot. A missing file is a first run. A file that

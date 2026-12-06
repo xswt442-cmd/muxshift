@@ -11,16 +11,19 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"mime"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/xswt442-cmd/muxshift/core"
+	"github.com/xswt442-cmd/muxshift/desktop/internal/mediauri"
 )
 
 const (
@@ -276,11 +279,12 @@ func (h *handoffServer) importAddress(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a browser can only hand over an http or https address", http.StatusBadRequest)
 		return
 	}
-	if parsed, err := url.Parse(address); err != nil || parsed.Hostname() == "" {
-		http.Error(w, "the address names no host", http.StatusBadRequest)
-		return
-	} else if parsed.User != nil {
-		http.Error(w, "addresses with a user name are not read", http.StatusBadRequest)
+	if err := mediauri.ValidateAddress(address); err != nil {
+		message := "the address names no host"
+		if errors.Is(err, core.ErrCredentialsInURI) {
+			message = "addresses with a user name are not read"
+		}
+		http.Error(w, message, http.StatusBadRequest)
 		return
 	}
 	if h.closeDone != nil {

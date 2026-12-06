@@ -5,13 +5,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net"
-	"net/url"
 	"path/filepath"
 	"runtime"
 	"strings"
 
-	"github.com/xswt442-cmd/muxshift/core"
+	"github.com/xswt442-cmd/muxshift/desktop/internal/mediauri"
 )
 
 // Source memory is a preference, not an authorisation.
@@ -127,58 +125,9 @@ func normalizeSourceIdentity(raw string) (string, error) {
 		return "", errors.New("file: addresses are not remembered yet; add the local path instead")
 	}
 	if strings.Contains(trimmed, "://") {
-		return normalizeHTTPIdentity(trimmed)
+		return mediauri.NormalizeHTTPIdentity(trimmed)
 	}
 	return normalizeLocalIdentity(trimmed)
-}
-
-// normalizeHTTPIdentity keeps an http(s) address's path exactly as typed.
-//
-// The scheme, the host's case and a default port are spelling, so they are
-// normalised. The path is not: servers, proxies and signature schemes are
-// allowed to treat /a//b, /a/b and an encoded slash as different resources, and
-// folding them here would claim two addresses are one. A false negative (two
-// identities for one resource) only costs a preference; a false positive would
-// apply one source's level to another's sound.
-func normalizeHTTPIdentity(raw string) (string, error) {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return "", fmt.Errorf("this address cannot be read: %v", err)
-	}
-	scheme := strings.ToLower(u.Scheme)
-	switch scheme {
-	case "http", "https":
-	default:
-		return "", fmt.Errorf("%q addresses are not remembered; use an http(s) address or a local file", u.Scheme)
-	}
-	if u.User != nil {
-		return "", fmt.Errorf("%w: this address carries credentials, so it is not written to the settings file", core.ErrCredentialsInURI)
-	}
-	// ForceQuery catches a bare trailing "?": it has no query to read, but it
-	// still says the address was written with one, so the same refusal applies.
-	if u.RawQuery != "" || u.ForceQuery {
-		return "", errors.New("this address has a query string, which may carry a signature; it is not written to the settings file")
-	}
-	if u.Fragment != "" {
-		return "", errors.New("this address has a fragment, so it is not written to the settings file")
-	}
-	if u.Host == "" {
-		return "", errors.New("this address has no host")
-	}
-	host := strings.ToLower(u.Host)
-	if name, port, err := net.SplitHostPort(host); err == nil {
-		if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
-			host = name
-			if strings.Contains(name, ":") {
-				host = "[" + name + "]"
-			}
-		}
-	}
-	identity := scheme + "://" + host + u.EscapedPath()
-	if len(identity) > maxIdentityLength {
-		return "", fmt.Errorf("the address is longer than %d characters, so it is not remembered", maxIdentityLength)
-	}
-	return identity, nil
 }
 
 // normalizeLocalIdentity makes one spelling of a path. Symbolic links are not

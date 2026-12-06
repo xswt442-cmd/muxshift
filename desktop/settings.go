@@ -6,19 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
 	"math"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/xswt442-cmd/muxshift/desktop/internal/atomicfile"
 )
 
 // settings is what the Global Settings page edits. Every field is applied to
@@ -523,8 +521,8 @@ func (a *appState) saveTicket() uint64 {
 	return a.saveSeq.Add(1)
 }
 
-// saveSettings writes the settings atomically with owner-only permissions: a
-// crash mid-write must not leave a half file that the next start reads.
+// saveSettings validates and writes the settings atomically with owner-only
+// permissions.
 func saveSettings(path string, st settings) error {
 	if err := validateSettings(st); err != nil {
 		return err
@@ -535,55 +533,7 @@ func saveSettings(path string, st settings) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".settings-*.json")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	defer os.Remove(name)
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	// The rename replaces the file in one step, which is what makes a crash
-	// harmless. On Windows it fails while another process — a reader, an indexer,
-	// a virus scanner — still holds the target open, and that failure looks like
-	// a permission error. Retry only that for a moment; every other failure is
-	// reported at once rather than delayed.
-	var last error
-	for attempt := 0; attempt < 10; attempt++ {
-		if last = os.Rename(name, path); last == nil {
-			return nil
-		}
-		if !retrySettingsRename(last) {
-			return last
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	return last
-}
-
-func retrySettingsRename(err error) bool {
-	if errors.Is(err, fs.ErrPermission) {
-		return true
-	}
-	return runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(32))
+	return atomicfile.WriteJSON(path, st, 0o600)
 }
 
 // applySettingsState copies the draft into the live settings and pushes the

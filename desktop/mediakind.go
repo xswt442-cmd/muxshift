@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xswt442-cmd/muxshift/core"
+	"github.com/xswt442-cmd/muxshift/desktop/internal/mediauri"
 	"github.com/xswt442-cmd/muxshift/internal/netguard"
 )
 
@@ -35,18 +37,21 @@ const sniffBytes = 2048
 // is read as one.
 func sniffAddress(ctx context.Context, rawURL string) (addressKind, error) {
 	rawURL = strings.TrimSpace(rawURL)
+	if err := mediauri.ValidateAddress(rawURL); err != nil {
+		switch {
+		case errors.Is(err, core.ErrCredentialsInURI):
+			return 0, fmt.Errorf("%s carries a user name; this app does not read addresses with credentials", shortURI(rawURL))
+		case errors.Is(err, mediauri.ErrScheme), errors.Is(err, mediauri.ErrRelative):
+			return 0, fmt.Errorf("%s is not an http or https address", shortURI(rawURL))
+		case errors.Is(err, mediauri.ErrNoHost):
+			return 0, fmt.Errorf("%s names no host", shortURI(rawURL))
+		default:
+			return 0, fmt.Errorf("%s is not an address this build can read: invalid URL syntax", shortURI(rawURL))
+		}
+	}
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return 0, fmt.Errorf("%s is not an address this build can read: invalid URL syntax", shortURI(rawURL))
-	}
-	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return 0, fmt.Errorf("%s is not an http or https address", shortURI(rawURL))
-	}
-	if parsed.User != nil {
-		return 0, fmt.Errorf("%s carries a user name; this app does not read addresses with credentials", shortURI(rawURL))
-	}
-	if parsed.Host == "" {
-		return 0, fmt.Errorf("%s names no host", shortURI(rawURL))
 	}
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)

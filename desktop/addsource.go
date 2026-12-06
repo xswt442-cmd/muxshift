@@ -11,13 +11,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/xswt442-cmd/muxshift/core"
+	"github.com/xswt442-cmd/muxshift/desktop/internal/mediauri"
 )
 
 type addChoice int8
@@ -342,29 +343,23 @@ func (a *appState) addSourcePanel(c *ui.Context) {
 // browser follows almost anything, so the checks are explicit: an http(s) page
 // with a host, no space, and no credentials in the address.
 func (a *appState) siteAddressProblem(raw string) error {
-	text := strings.TrimSpace(raw)
-	if text == "" {
+	err := mediauri.ValidateAddress(raw)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, core.ErrEmptyURI):
 		return errors.New(a.tr("type the address of the page to open", "先填要打开的网页地址"))
-	}
-	if strings.ContainsAny(text, " \t\r\n") {
+	case errors.Is(err, core.ErrCredentialsInURI):
+		return errors.New(a.tr("addresses with credentials are not opened", "带用户名的地址不会被打开"))
+	case errors.Is(err, mediauri.ErrWhitespace):
 		return errors.New(a.tr("the address contains a space; a space in a URL is written %20", "地址里有空格；URL 里的空格要写成 %20"))
-	}
-	u, err := url.Parse(text)
-	if err != nil {
+	case errors.Is(err, mediauri.ErrScheme), errors.Is(err, mediauri.ErrRelative):
+		return errors.New(a.tr("only http and https addresses can be opened", "只能打开 http 或 https 地址"))
+	case errors.Is(err, mediauri.ErrNoHost):
+		return errors.New(a.tr("the address names no host", "地址里没有主机名"))
+	default:
 		return errors.New(a.tr("the address is not one a browser can open", "浏览器打不开这个地址"))
 	}
-	switch u.Scheme {
-	case "http", "https":
-	default:
-		return errors.New(a.tr("only http and https addresses can be opened", "只能打开 http 或 https 地址"))
-	}
-	if u.Host == "" {
-		return errors.New(a.tr("the address names no host", "地址里没有主机名"))
-	}
-	if u.User != nil {
-		return errors.New(a.tr("addresses with credentials are not opened", "带用户名的地址不会被打开"))
-	}
-	return nil
 }
 
 // mediaAddressProblem says why an address cannot be handed to the importer: an
@@ -381,23 +376,21 @@ func (a *appState) mediaAddressProblem(raw string) error {
 	if filepath.IsAbs(text) {
 		return nil
 	}
-	u, err := url.Parse(text)
-	if err != nil {
+	err := mediauri.ValidateAddress(text)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, core.ErrCredentialsInURI):
+		return errors.New(a.tr("addresses with credentials are not read", "带用户名的地址不会被读取"))
+	case errors.Is(err, mediauri.ErrNoHost):
+		return errors.New(a.tr("the address names no host, so there is nothing to read", "地址里没有主机名，读不到东西"))
+	case errors.Is(err, mediauri.ErrRelative):
+		return errors.New(a.tr("a relative path cannot be read; use an absolute path or an http(s) address", "相对路径读不了；用绝对路径或 http(s) 地址"))
+	case errors.Is(err, mediauri.ErrScheme):
+		return errors.New(a.tr("only http and https addresses can be read", "只能读取 http 或 https 地址"))
+	default:
 		return errors.New(a.tr("this is neither an absolute path nor an http(s) address", "既不是绝对路径，也不是 http(s) 地址"))
 	}
-	if u.Scheme == "http" || u.Scheme == "https" {
-		if u.Host == "" {
-			return errors.New(a.tr("the address names no host, so there is nothing to read", "地址里没有主机名，读不到东西"))
-		}
-		if u.User != nil {
-			return errors.New(a.tr("addresses with credentials are not read", "带用户名的地址不会被读取"))
-		}
-		return nil
-	}
-	if u.Scheme != "" {
-		return errors.New(a.tr("only http and https addresses can be read", "只能读取 http 或 https 地址"))
-	}
-	return errors.New(a.tr("a relative path cannot be read; use an absolute path or an http(s) address", "相对路径读不了；用绝对路径或 http(s) 地址"))
 }
 
 // siteAddressProblem and mediaAddressProblem keep the package-level entry points

@@ -116,20 +116,33 @@ jobs:
         run: |
           set -euo pipefail
           tag_ref="refs/tags/v$VERSION"
+          expected_commit="$(git rev-parse HEAD)"
           remote_refs="$(git ls-remote origin "$tag_ref" "$tag_ref^{}")"
           tag_commit="$(awk -v ref="$tag_ref" '$2 == ref { direct = $1 } $2 == ref "^{}" { peeled = $1 } END { print peeled != "" ? peeled : direct }' <<< "$remote_refs")"
-          if [ "$tag_commit" != "$(git rev-parse HEAD)" ]; then
+          if [ "$tag_commit" != "$expected_commit" ]; then
             echo "::error::tag v$VERSION no longer points to the built commit"
             exit 1
           fi
           dir="dist/muxshift-$VERSION-windows-amd64"
           setup="dist/muxshift-$VERSION-windows-amd64-setup.exe"
-          gh release create "v$VERSION" \
+          release_url="$(gh release create "v$VERSION" \
             --draft \
             --verify-tag \
             --title "MuxShift v$VERSION" \
             --notes-file release-notes.md \
-            "$dir.zip" "$dir/VERSION.txt" "$setup"
+            "$dir.zip" "$dir/VERSION.txt" "$setup")"
+          echo "$release_url"
+          release_commit="$(git ls-remote origin "$tag_ref" "$tag_ref^{}" | awk -v ref="$tag_ref" '$2 == ref { direct = $1 } $2 == ref "^{}" { peeled = $1 } END { print peeled != "" ? peeled : direct }')" || release_commit=""
+          if [ "$release_commit" != "$expected_commit" ]; then
+            read -r release_id release_draft current_url < <(gh release view "v$VERSION" --json databaseId,isDraft,url --jq '[.databaseId, .isDraft, .url] | @tsv')
+            if ! [[ "$release_id" =~ ^[0-9]+$ ]] || [ "$release_draft" != true ] || [ "$current_url" != "$release_url" ]; then
+              echo "::error::could not verify the tag and identify the draft created by this run"
+              exit 1
+            fi
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$release_id"
+            echo "::error::tag v$VERSION changed or could not be verified after draft creation; removed the draft"
+            exit 1
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: muxshift-${{ inputs.version }}-windows-amd64

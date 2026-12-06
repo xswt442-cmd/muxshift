@@ -50,6 +50,7 @@ jobs:
             echo "::error::releases are cut from the head of main, not from $head_commit"
             exit 1
           fi
+          echo "HEAD_COMMIT=$head_commit" >> "$GITHUB_ENV"
           if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
             echo "::error::tag v$VERSION already exists"
             exit 1
@@ -59,25 +60,25 @@ jobs:
           # on this commit. Only the ci workflow counts: this run is also a run
           # on the same commit, so asking for "every run" would wait on itself.
           green=""
+          latest_run=""
           for attempt in $(seq 1 60); do
-            states="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$head_commit&branch=main&event=push" --jq '.workflow_runs[] | .status + "/" + (.conclusion // "-")')"
-            statuses="$states"
-            if [ -n "$statuses" ] && printf '%s\n' "$statuses" | grep -Evq '^(completed/success|(in_progress|queued|requested|waiting|pending)/-)$'; then
-              echo "::error::the push CI for $head_commit did not pass: $states"
-              exit 1
-            fi
-            if [ -n "$statuses" ] && ! printf '%s\n' "$statuses" | grep -Eq '^(in_progress|queued|requested|waiting|pending)/-$'; then
-              if printf '%s\n' "$statuses" | grep -qx 'completed/success'; then
-                green="$states"
+            latest_run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$head_commit&branch=main&event=push&per_page=1" --jq '.workflow_runs[0] | if . == null then empty else .status + "/" + (.conclusion // "-") end')"
+            case "$latest_run" in
+              completed/success)
+                green="$latest_run"
                 break
-              fi
-              echo "::error::no completed/success CI run for $head_commit: $states"
-              exit 1
-            fi
+                ;;
+              in_progress/-|queued/-|requested/-|waiting/-|pending/-|"")
+                ;;
+              *)
+                echo "::error::the latest push CI for $head_commit did not pass: $latest_run"
+                exit 1
+                ;;
+            esac
             sleep 20
           done
           if [ -z "$green" ]; then
-            echo "::error::no green CI run for $head_commit after 20 minutes: ${states:-none}"
+            echo "::error::no green CI run for $head_commit after 20 minutes: ${latest_run:-none}"
             exit 1
           fi
           echo "ci is green for $head_commit: $green"
@@ -87,8 +88,13 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
+          git fetch --tags origin main
+          if [ "$HEAD_COMMIT" != "$(git rev-parse origin/main)" ]; then
+            echo "::error::main moved after CI completed; rerun the tag action"
+            exit 1
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           gh auth setup-git
-          git tag -a "v$VERSION" -m "MuxShift v$VERSION"
+          git tag -a "v$VERSION" "$HEAD_COMMIT" -m "MuxShift v$VERSION"
           git push origin "v$VERSION"

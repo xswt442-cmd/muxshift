@@ -17,6 +17,7 @@ it instead of scraping prose.
 
 import argparse
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -35,6 +36,8 @@ TRIM = N_FFT // 2
 CHUNK = HOP * (DIM_T - 1)
 GEN = CHUNK - 2 * TRIM
 DEFAULT_OVERLAP = 0.25
+MIN_STEP = CHUNK // 8
+MIN_WINDOW_OVERLAP = HOP
 
 
 def decode(source, rate, seconds):
@@ -123,10 +126,19 @@ def run_model(session, spec):
     return out
 
 
-def separate(session, mix, overlap):
+def chunk_step(overlap):
     if not 0.0 <= overlap < 1.0:
         raise ValueError("overlap must be in [0.0, 1.0)")
-    step = max(2, int((1.0 - overlap) * CHUNK) & ~1)
+    if overlap == 0.0:
+        return CHUNK
+    overlap_samples = math.ceil(overlap * CHUNK)
+    if overlap_samples < MIN_WINDOW_OVERLAP:
+        return CHUNK
+    return max(MIN_STEP, CHUNK - overlap_samples) & ~1
+
+
+def separate(session, mix, overlap):
+    step = chunk_step(overlap)
     pad = GEN + TRIM - (mix.shape[-1] % GEN)
     mixture = np.concatenate((np.zeros((2, TRIM), dtype=np.float32), mix,
                               np.zeros((2, pad), dtype=np.float32)), axis=1)
@@ -145,7 +157,7 @@ def separate(session, mix, overlap):
         stem = run_model(session, spec)
         chunk_times.append(time.perf_counter() - begin)
         wave_out = istft(stem)
-        if overlap:
+        if step < CHUNK:
             window_out = np.hanning(actual)[None, :]
             wave_out = wave_out[:, :actual] * window_out
             divider[0, :, start:end] += window_out

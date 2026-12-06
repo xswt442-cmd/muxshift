@@ -80,6 +80,16 @@ class SeparationChunkTests(unittest.TestCase):
             separate.separate(session, mix, 1.0)
         self.assertEqual(session.calls, 0)
 
+    def test_tiny_positive_overlap_uses_rectangular_chunk_boundaries(self):
+        session = ShapeContractSession()
+        mix = np.full((2, separate.CHUNK + 128), 0.5, dtype=np.float32)
+        stem, _, _ = separate.separate(session, mix, 0.5 / separate.CHUNK)
+
+        self.assertGreaterEqual(float(np.min(stem)), 0.45)
+
+    def test_near_total_overlap_keeps_a_practical_step(self):
+        self.assertEqual(separate.chunk_step(0.999999), separate.MIN_STEP)
+
 
 class CompareContractTests(unittest.TestCase):
     def setUp(self):
@@ -113,18 +123,23 @@ class CompareContractTests(unittest.TestCase):
 
     def test_different_lengths_are_compared_on_their_shared_length(self):
         rate = 8000
-        time = np.arange(rate, dtype=np.float32) / rate
+        rng = np.random.default_rng(15)
+        mix_samples = rng.normal(0, 0.2, rate // 2).astype(np.float32)
+        vocal_samples = rng.normal(0, 0.2, rate // 4).astype(np.float32)
+        non_vocal_samples = rng.normal(0, 0.2, rate // 10).astype(np.float32)
+        expected_vocal_samples = rng.normal(0, 0.2, rate // 16).astype(np.float32)
+        expected_non_vocal_samples = rng.normal(0, 0.2, rate).astype(np.float32)
         mix = self.root / "mix.wav"
         vocal = self.root / "vocal.wav"
         non_vocal = self.root / "non_vocal.wav"
         expect_vocal = self.root / "expect-vocal.wav"
         expect_non_vocal = self.root / "expect-non-vocal.wav"
 
-        write_wav(mix, 0.4 * np.sin(2 * np.pi * 220 * time[:rate // 2]), sample_rate=rate)
-        write_wav(vocal, 0.3 * np.sin(2 * np.pi * 220 * time[:rate // 4]), sample_rate=rate)
-        write_wav(non_vocal, 0.2 * np.sin(2 * np.pi * 330 * time[:rate // 10]), sample_rate=rate)
-        write_wav(expect_vocal, 0.1 * np.sin(2 * np.pi * 220 * time[:rate // 16]), sample_rate=rate)
-        write_wav(expect_non_vocal, 0.1 * np.sin(2 * np.pi * 330 * time[:rate]), sample_rate=rate)
+        write_wav(mix, mix_samples, sample_rate=rate)
+        write_wav(vocal, vocal_samples, sample_rate=rate)
+        write_wav(non_vocal, non_vocal_samples, sample_rate=rate)
+        write_wav(expect_vocal, expected_vocal_samples, sample_rate=rate)
+        write_wav(expect_non_vocal, expected_non_vocal_samples, sample_rate=rate)
 
         result = run_compare(
             "--mix",
@@ -142,8 +157,27 @@ class CompareContractTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("Traceback", result.stderr)
         self.assertIn(f"rate {rate} mix 0.10s", result.stdout)
-        self.assertIn("vocal vs expected", result.stdout)
-        self.assertIn("non-vocal vs expected", result.stdout)
+        quantize = lambda values: (np.clip(values, -1.0, 1.0) * 32767.0).astype("<i2").astype(np.float32) / 32768.0
+        mix_pcm = quantize(mix_samples)[:rate // 10]
+        vocal_pcm = quantize(vocal_samples)[:rate // 10]
+        non_vocal_pcm = quantize(non_vocal_samples)[:rate // 10]
+        expected_vocal_pcm = quantize(expected_vocal_samples)[:rate // 16]
+        expected_non_vocal_pcm = quantize(expected_non_vocal_samples)[:rate // 10]
+        correlations = (
+            ("vocal vs mix", vocal_pcm, mix_pcm),
+            ("non-vocal vs mix", non_vocal_pcm, mix_pcm),
+            ("vocal vs non-vocal", vocal_pcm, non_vocal_pcm),
+            ("vocal vs expected", vocal_pcm, expected_vocal_pcm),
+            ("non-vocal vs expected", non_vocal_pcm, expected_non_vocal_pcm),
+        )
+        for heading, left, right in correlations:
+            length = min(len(left), len(right))
+            left, right = left[:length], right[:length]
+            expected = float(np.corrcoef(left, right)[0, 1])
+            line = next(line for line in result.stdout.splitlines() if line.startswith(heading))
+            self.assertEqual(float(line.rsplit(" ", 1)[-1]), round(expected, 3))
+        reconstruction = np.sqrt(np.mean((vocal_pcm + non_vocal_pcm - mix_pcm) ** 2))
+        self.assertIn(f"vocal + non-vocal - mix rms {reconstruction:.5f}", result.stdout)
 
 
 if __name__ == "__main__":

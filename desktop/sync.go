@@ -356,6 +356,7 @@ func (a *appState) sourceInExplicitGroup(it *item) bool {
 type transportPlan struct {
 	items     []*item
 	syncGroup bool
+	routeOnly bool
 }
 
 // stageTransportPlan selects current stage members and adds the current sync
@@ -413,7 +414,7 @@ func (a *appState) stageTransportPlan() (transportPlan, error) {
 // group exists, only transport that includes it controls that event clock.
 func (a *appState) applyTransportPlan(plan transportPlan, play bool) []string {
 	_, grouped := a.existingGroup()
-	if (plan.syncGroup || !grouped) && len(plan.items) > 0 && a.sync != nil && a.sync.playhead != nil {
+	if (plan.syncGroup || !grouped && !plan.routeOnly && len(plan.items) > 0) && a.sync != nil && a.sync.playhead != nil {
 		if play {
 			a.sync.playhead.Play()
 		} else {
@@ -450,51 +451,25 @@ func (a *appState) name(it *item) string {
 // members that could not be told, so a half-pause is reported rather than
 // looking like a working one.
 func (a *appState) pauseAll() []string {
-	if _, ok := a.existingGroup(); !ok {
-		return a.transportScene(false)
-	}
-	a.sync.playhead.Pause()
-	members, err := a.group()
-	if err != nil {
-		return []string{err.Error()}
-	}
-	problems := make([]string, 0, 1)
-	for _, it := range members {
-		if it.player == nil {
-			problems = append(problems, a.name(it)+" has no player")
-			continue
-		}
-		it.player.Pause()
-		if err := it.player.Err(); err != nil {
-			problems = append(problems, fmt.Sprintf("%s: %s", a.name(it), redactSecrets(err.Error())))
-		}
-	}
-	return problems
+	return a.transportGroup(false)
 }
 
 // playAll starts the shared clock and every player of the group, reporting the
 // members that failed the same way pauseAll does.
 func (a *appState) playAll() []string {
+	return a.transportGroup(true)
+}
+
+func (a *appState) transportGroup(play bool) []string {
 	if _, ok := a.existingGroup(); !ok {
-		return a.transportScene(true)
+		return a.transportScene(play)
 	}
-	a.sync.playhead.Play()
 	members, err := a.group()
 	if err != nil {
+		a.applyTransportPlan(transportPlan{syncGroup: true}, play)
 		return []string{err.Error()}
 	}
-	problems := make([]string, 0, 1)
-	for _, it := range members {
-		if it.player == nil {
-			problems = append(problems, a.name(it)+" has no player")
-			continue
-		}
-		it.player.Play()
-		if err := it.player.Err(); err != nil {
-			problems = append(problems, fmt.Sprintf("%s: %s", a.name(it), redactSecrets(err.Error())))
-		}
-	}
-	return problems
+	return a.applyTransportPlan(transportPlan{items: members, syncGroup: true}, play)
 }
 
 // transportScene controls the live scene members without creating a sync group.
@@ -503,7 +478,7 @@ func (a *appState) transportScene(play bool) []string {
 	if err != nil {
 		return []string{err.Error()}
 	}
-	var problems []string
+	plan := transportPlan{routeOnly: true}
 	for _, it := range a.items {
 		if it.player == nil {
 			continue
@@ -517,19 +492,11 @@ func (a *appState) transportScene(play bool) []string {
 				}
 			}
 		}
-		if !member {
-			continue
-		}
-		if play {
-			it.player.Play()
-		} else {
-			it.player.Pause()
-		}
-		if err := it.player.Err(); err != nil {
-			problems = append(problems, fmt.Sprintf("%s: %s", a.name(it), redactSecrets(err.Error())))
+		if member {
+			plan.items = append(plan.items, it)
 		}
 	}
-	return problems
+	return a.applyTransportPlan(plan, play)
 }
 
 // anchor adopts a player's current media position as the shared event time.

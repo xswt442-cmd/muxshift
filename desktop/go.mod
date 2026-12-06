@@ -1,6 +1,6 @@
 module github.com/xswt442-cmd/muxshift/desktop
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/egoist/mygo v0.8.4-0.20261109165344-5a2f9c65b92c

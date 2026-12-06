@@ -1,6 +1,6 @@
 module github.com/xswt442-cmd/muxshift
 
-go 1.27.0
+go 1.27.4
 
 require github.com/bluenviron/gohlslib/v2 v2.4.7
 

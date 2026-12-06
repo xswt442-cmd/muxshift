@@ -18,16 +18,21 @@ function Get-Modules([string]$workdir) {
     # The modules the shipped binary actually links, not everything go.mod
     # mentions: a test-only dependency is not in the release.
     Push-Location $workdir
+    $previousCgo = $env:CGO_ENABLED
     try {
+        $env:CGO_ENABLED = "0"
         $lines = & go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}{{end}}' ./
+        if ($LASTEXITCODE -ne 0) { throw "go list failed in $workdir with exit code $LASTEXITCODE" }
         foreach ($line in $lines) {
             if ([string]::IsNullOrWhiteSpace($line)) { continue }
             $parts = $line.Split('|')
             if ($parts.Length -lt 3) { continue }
+            if ($parts[0] -eq "github.com/xswt442-cmd/muxshift") { continue }
             [pscustomobject]@{ Path = $parts[0]; Version = $parts[1]; Dir = $parts[2] }
         }
     }
     finally {
+        $env:CGO_ENABLED = $previousCgo
         Pop-Location
     }
 }
@@ -74,7 +79,6 @@ $lines.Add("## Bundled in this repository")
 $lines.Add("")
 $lines.Add("| component | licence | where |")
 $lines.Add("| --- | --- | --- |")
-$lines.Add("| hls.js (light build) | Apache-2.0 | ``web/vendor/hls.light.min.js``, text in ``web/vendor/hls.LICENSE`` |")
 $lines.Add("| MuxShift itself | see ``LICENSE`` | the repository root |")
 $lines.Add("")
 $lines.Add("## Needed at run time, not distributed")
@@ -104,21 +108,15 @@ foreach ($module in $modules) {
     }
     $lines.Add("")
 }
-$lines.Add("### hls.js light - Apache-2.0")
-$lines.Add("")
-$hlsLicence = Join-Path $root "web\vendor\hls.LICENSE"
-if (Test-Path $hlsLicence) {
-    $lines.Add('``````')
-    foreach ($row in (([IO.File]::ReadAllText($hlsLicence)) -split "`r?`n")) { $lines.Add($row) }
-    $lines.Add('``````')
-}
-else {
-    $lines.Add("(web/vendor/hls.LICENSE is missing from this checkout)")
-}
 $lines.Add("The licence texts themselves are the ones in each module's own copy; this")
 $lines.Add("notice names them so a release can be checked without reading every module.")
 
-$target = Join-Path $root $Out
+if ([IO.Path]::IsPathRooted($Out)) {
+    $target = $Out
+}
+else {
+    $target = Join-Path $root $Out
+}
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
 [IO.File]::WriteAllText($target, ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding($false)))
 Write-Output "wrote $target ($($modules.Count) module(s))"

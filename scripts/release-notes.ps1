@@ -95,7 +95,12 @@ $end = $lines.Count
 for ($i = $start + 1; $i -lt $lines.Count; $i++) {
     if ($lines[$i] -like '## *') { $end = $i; break }
 }
-$body = $lines[($start + 1)..($end - 1)]
+if ($end -le $start + 1) {
+    $body = @()
+}
+else {
+    $body = $lines[($start + 1)..($end - 1)]
+}
 
 $zhAt = -1
 $enAt = -1
@@ -221,6 +226,7 @@ if ([string]::IsNullOrWhiteSpace($Out)) {
 }
 else {
     $encoding = New-Object System.Text.UTF8Encoding($false)
-    [IO.File]::WriteAllText($Out, $text, $encoding)
-    Write-Output "wrote $Out"
+    $outPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
+    [IO.File]::WriteAllText($outPath, $text, $encoding)
+    Write-Output "wrote $outPath"
 }

@@ -20,14 +20,14 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     if (-not (Test-Path $versionFile)) { throw "no VERSION file at $versionFile" }
     $Version = (Get-Content $versionFile -Raw).Trim()
 }
-if ($Version -notmatch '^\d+\.\d+\.\d+$') {
+if ($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
     throw "the version '$Version' is not x.y.z; the Windows version block takes numbers only"
 }
 $desktop = Join-Path $root "desktop"
 
 Push-Location $desktop
 try {
-    & go run github.com/tc-hib/go-winres@latest simply `
+    & go run github.com/tc-hib/go-winres@v0.3.3 simply `
         --out rsrc `
         --arch amd64 `
         --icon internal/win/icon.ico `

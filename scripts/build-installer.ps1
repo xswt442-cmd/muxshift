@@ -15,7 +15,7 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     if (-not (Test-Path $versionFile)) { throw "no VERSION file at $versionFile" }
     $Version = (Get-Content $versionFile -Raw).Trim()
 }
-if ($Version -notmatch '^\d+\.\d+\.\d+$') {
+if ($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
     throw "the version '$Version' is not x.y.z"
 }
 if ([string]::IsNullOrWhiteSpace($ReleaseDir)) {

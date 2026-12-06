@@ -24,11 +24,14 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     }
     $Version = (Get-Content $versionFile -Raw).Trim()
 }
-if ($Version -notmatch '^\d+\.\d+\.\d+$') {
+if ($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
     throw "the version '$Version' is not x.y.z; put the release version in VERSION, without a suffix"
 }
-$commit = (& git -C $root rev-parse --short HEAD).Trim()
+$commitOutput = & git -C $root rev-parse --short HEAD
+if ($LASTEXITCODE -ne 0) { throw "git rev-parse failed with exit code $LASTEXITCODE" }
+$commit = $commitOutput.Trim()
 $dirty = (& git -C $root status --porcelain)
+if ($LASTEXITCODE -ne 0) { throw "git status failed with exit code $LASTEXITCODE" }
 if ($dirty -and -not $AllowDirty) {
     throw "the working tree has changes; commit them first, or pass -AllowDirty to build a marked build"
 }
@@ -106,7 +109,11 @@ New-Item -ItemType Directory -Force -Path $extensionOut | Out-Null
 foreach ($file in @("manifest.json", "background.js", "popup.html", "popup.js")) {
     Copy-Item (Join-Path $extension $file) (Join-Path $extensionOut $file) -Force
 }
-Copy-Item (Join-Path $extension "icons") (Join-Path $extensionOut "icons") -Recurse -Force
+$icons = Join-Path $extensionOut "icons"
+New-Item -ItemType Directory -Force -Path $icons | Out-Null
+foreach ($file in Get-ChildItem -LiteralPath (Join-Path $extension "icons") -File -Filter "*.png") {
+    Copy-Item -LiteralPath $file.FullName -Destination $icons -Force
+}
 # host\ is the older native-messaging program. This version of the extension
 # pairs over loopback and never starts a host, so it is not shipped.
 if (-not (Test-Path (Join-Path $extensionOut "manifest.json"))) {
@@ -117,7 +124,8 @@ $docs = Join-Path $out "docs"
 New-Item -ItemType Directory -Force -Path $docs | Out-Null
 Copy-Item (Join-Path $root "README.md") (Join-Path $docs "README.md") -Force
 Copy-Item (Join-Path $root "README.en.md") (Join-Path $docs "README.en.md") -Force
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "scripts\thirdparty.ps1") -Out (Join-Path $OutRoot "$name\docs\THIRD-PARTY.md") | Out-Null
+$hostExe = (Get-Process -Id $PID).Path
+& $hostExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "scripts\thirdparty.ps1") -Out (Join-Path $docs "THIRD-PARTY.md") | Out-Null
 if ($LASTEXITCODE -ne 0) {
     # A release without an accurate notice is not a release: the generator
     # names the modules the binary links, and a failure there leaves the file
@@ -135,9 +143,9 @@ start opens the window without a console.
     muxshift.exe -media https://example.invalid/stream.m3u8
     muxshift.exe -media "C:\videos\sample.mp4"
 
-The window opens on the stage. Sources, Diagnostics, Settings and Mixer are the
-other pages; Ctrl+1..5 jump between them, Ctrl+S shows the selected source,
-Ctrl+H hears it, Ctrl+R retries a source that failed.
+The window has three pages: Stage, Diagnostics and Settings. Ctrl+1..3 jump
+between them, Ctrl+S shows the selected source, Ctrl+H hears it, and Ctrl+R
+retries a source that failed.
 
 This directory
 --------------

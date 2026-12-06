@@ -132,7 +132,7 @@ class BrowserElement {
 
 function createHlsClass() {
   class FakeHls {
-    static Events = { ERROR: "error" };
+    static Events = { ERROR: "error", FRAG_BUFFERED: "fragBuffered" };
     static ErrorTypes = {
       NETWORK_ERROR: "networkError",
       MEDIA_ERROR: "mediaError",
@@ -151,8 +151,12 @@ function createHlsClass() {
     attachMedia() {}
 
     on(event, handler) {
-      assert.equal(event, FakeHls.Events.ERROR);
-      this.errorHandler = handler;
+      if (event === FakeHls.Events.ERROR) {
+        this.errorHandler = handler;
+      } else {
+        assert.equal(event, FakeHls.Events.FRAG_BUFFERED);
+        this.bufferedHandler = handler;
+      }
     }
 
     startLoad() {
@@ -341,13 +345,23 @@ test("fatal hls.js errors stop scheduling retries at the limit", () => {
   hooks.attachStream(player);
   assert.ok(player.hls);
 
-  for (let index = 0; index < 4; index += 1) {
+  const networkError = () => {
     player.hls.errorHandler(null, {
       fatal: true,
       type: Hls.ErrorTypes.NETWORK_ERROR,
-      details: `network error ${index + 1}`,
+      details: "network error",
     });
+  };
+
+  for (let index = 0; index < 3; index += 1) {
+    networkError();
+    networkError();
+    assert.equal(player.retries, index + 1);
+    assert.equal(timers.length, index + 1);
+    assert.ok(!timers[index].cleared);
+    timers[index].callback();
   }
+  networkError();
 
   assert.equal(player.retries, 3);
   assert.deepEqual(
@@ -356,7 +370,6 @@ test("fatal hls.js errors stop scheduling retries at the limit", () => {
   );
   assert.match(player.lastError, /retry limit reached/);
 
-  for (const timer of timers) timer.callback();
   assert.equal(player.hls.startLoadCalls, 3);
 
   player.hls.errorHandler(null, {
@@ -366,4 +379,11 @@ test("fatal hls.js errors stop scheduling retries at the limit", () => {
   });
   assert.equal(timers.length, 3);
   assert.match(player.lastError, /retry limit reached/);
+
+  player.hls.bufferedHandler();
+  assert.equal(player.retries, 0);
+  assert.equal(player.lastError, "");
+  networkError();
+  assert.equal(timers.length, 4);
+  assert.equal(timers[3].delay, 500);
 });

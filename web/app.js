@@ -224,8 +224,9 @@ function attachStream(player) {
     player.retryTimer = null;
   }
   if (player.hls) {
-    player.hls.destroy();
+    const previous = player.hls;
     player.hls = null;
+    previous.destroy();
   }
   const isHls = /\.m3u8(\?|$)/i.test(source.url);
   if (isHls) {
@@ -256,18 +257,33 @@ function attachStream(player) {
         }
       },
     });
-    hls.loadSource(source.url);
-    hls.attachMedia(player.video);
+    player.hls = hls;
+    hls.on(window.Hls.Events.FRAG_BUFFERED, () => {
+      if (player.hls !== hls || player.retries === 0) {
+        return;
+      }
+      if (player.retryTimer !== null) {
+        window.clearTimeout(player.retryTimer);
+        player.retryTimer = null;
+      }
+      player.retries = 0;
+      player.lastError = "";
+      updateCards();
+    });
     hls.on(window.Hls.Events.ERROR, (_event, data) => {
-      if (!data.fatal) {
+      if (!data.fatal || player.hls !== hls) {
         return;
       }
       const retryable = data.type === window.Hls.ErrorTypes.NETWORK_ERROR || data.type === window.Hls.ErrorTypes.MEDIA_ERROR;
       const message = `hls.js ${data.type}/${data.details} (${data.reason || "no reason"})`;
-      if (retryable && player.retries < maxHlsRetries) {
-        if (player.retryTimer !== null) {
-          window.clearTimeout(player.retryTimer);
+      if (player.retryTimer !== null) {
+        if (retryable) {
+          return;
         }
+        window.clearTimeout(player.retryTimer);
+        player.retryTimer = null;
+      }
+      if (retryable && player.retries < maxHlsRetries) {
         player.retries += 1;
         const delay = 500 * 2 ** (player.retries - 1);
         player.lastError = `${message}; retry ${player.retries}/${maxHlsRetries} in ${delay}ms`;
@@ -292,7 +308,8 @@ function attachStream(player) {
       log(`${source.id}: ${player.lastError}`, "error");
       updateCards();
     });
-    player.hls = hls;
+    hls.loadSource(source.url);
+    hls.attachMedia(player.video);
     log(`${source.id}: hls.js attached to ${shortURI(source.url)}`);
     return;
   }

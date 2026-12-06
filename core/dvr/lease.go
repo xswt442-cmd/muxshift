@@ -157,7 +157,7 @@ func (b *Buffer) PendingCleanup() []string {
 func (b *Buffer) RetryCleanup() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.pendingCleanup) == 0 {
+	if len(b.pendingCleanup) == 0 && !b.closed {
 		return nil
 	}
 	left := b.pendingCleanup[:0]

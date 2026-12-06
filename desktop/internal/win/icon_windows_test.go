@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -125,68 +124,32 @@ func runIconHelper() int {
 }
 
 func observeIconInstallation(directory string, windows ...*mygo.Window) error {
-	originalMetrics := getSystemMetrics
-	getSystemMetrics = syscall.NewLazyDLL("kernel32.dll").NewProc("Sleep")
-	defer func() {
-		getSystemMetrics = originalMetrics
-	}()
-
-	var mu sync.Mutex
-	seen := map[string]bool{}
-	stop := make(chan struct{})
-	monitorDone := make(chan struct{})
-	go func() {
-		defer close(monitorDone)
-		ticker := time.NewTicker(time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-ticker.C:
-				entries, err := os.ReadDir(directory)
-				if err != nil {
-					continue
-				}
-				for _, entry := range entries {
-					name := entry.Name()
-					if strings.HasPrefix(name, "muxshift-icon-") && strings.HasSuffix(name, ".ico") {
-						mu.Lock()
-						seen[name] = true
-						mu.Unlock()
-					}
-				}
-			}
-		}
-	}()
-
+	results := make(chan string, len(windows))
 	var installs sync.WaitGroup
 	for _, window := range windows {
-		installs.Add(1)
-		go func(window *mygo.Window) {
-			defer installs.Done()
-			InstallWindowIcon(window)
-		}(window)
+		installs.Go(func() {
+			hwnd := window.NativeHandle()
+			if hwnd == 0 {
+				return
+			}
+			withWindowIconFile(directory, func(path string) {
+				installWindowIconFile(hwnd, path)
+				results <- path
+			})
+		})
 	}
 	installs.Wait()
-	close(stop)
-	<-monitorDone
+	close(results)
 
-	mu.Lock()
-	observed := len(seen)
-	mu.Unlock()
-	if observed < 2 {
-		return fmt.Errorf("observed %d temporary icon file(s), want two unique files", observed)
-	}
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		return fmt.Errorf("read icon temp directory: %w", err)
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if strings.HasPrefix(name, "muxshift-icon-") && strings.HasSuffix(name, ".ico") {
-			return fmt.Errorf("temporary icon file %s was not removed", name)
+	seen := make(map[string]bool)
+	for path := range results {
+		seen[path] = true
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			return fmt.Errorf("temporary icon %s still exists or cannot be checked: %v", path, err)
 		}
+	}
+	if len(seen) != len(windows) {
+		return fmt.Errorf("observed %d unique temporary icon files for %d windows", len(seen), len(windows))
 	}
 	return nil
 }

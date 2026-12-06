@@ -48,8 +48,11 @@ func InstallWindowIcon(window *mygo.Window) {
 		log.Printf("icon: the window has no handle yet")
 		return
 	}
+	withWindowIconFile("", func(path string) { installWindowIconFile(hwnd, path) })
+}
 
-	file, err := os.CreateTemp("", "muxshift-icon-*.ico")
+func withWindowIconFile(dir string, use func(string)) {
+	file, err := os.CreateTemp(dir, "muxshift-icon-*.ico")
 	if err != nil {
 		log.Printf("icon: create temporary file: %v", err)
 		return
@@ -69,7 +72,10 @@ func InstallWindowIcon(window *mygo.Window) {
 		log.Printf("icon: close %s: %v", path, err)
 		return
 	}
+	use(path)
+}
 
+func installWindowIconFile(hwnd uintptr, path string) {
 	handle, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
 		log.Printf("icon: %v", err)

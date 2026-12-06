@@ -1739,7 +1739,7 @@ func runSettings(window *mygo.Window, a *appState, dir string) {
 			})
 		mygoRunOnMain(func() {
 			logf("settings", "the budget in force is %s from %s; the draft asks for %s",
-				a.budget.line(), a.budgetFrom, a.settingsDraft.DVR.line())
+				a.budget.Line(), a.budgetFrom, a.settingsDraft.DVR.Line())
 			if a.budgetFrom == "" {
 				logf("settings", "CHECK FAILED: the page cannot say where the budget came from")
 			}

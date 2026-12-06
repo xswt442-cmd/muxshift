@@ -169,7 +169,7 @@ func (a *appState) cleanupDVR() dvrCleanup {
 func (a *appState) budgetLine() string {
 	return fmt.Sprintf(
 		a.tr("limits in force: %s (from %s) — a limit, not what is in use", "限额：%s（来自 %s）— 这是限额，不是当前用量"),
-		a.budget.line(), a.budgetFrom,
+		a.budget.Line(), a.budgetFrom,
 	)
 }
 

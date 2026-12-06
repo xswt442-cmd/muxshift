@@ -2510,7 +2510,7 @@ func sourceMemoryClearBody(window *mygo.Window, a *appState, dir string) {
 		a.workspace = workspaceSettings
 		a.settingsSection = "Sources"
 		a.beginDraft(a.settings)
-		a.settingsDraft.SourceMemory.clear()
+		a.settingsDraft.SourceMemory.Clear()
 		a.draftCleared = true
 		a.applySettingsCommand()
 		check(a.settingsErr == "", "Apply after Clear reported %q", a.settingsErr)

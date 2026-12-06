@@ -1,16 +1,9 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
-	"fmt"
 	"log"
-	"path/filepath"
-	"runtime"
-	"strings"
 
-	"github.com/xswt442-cmd/muxshift/desktop/internal/mediauri"
+	settingsstore "github.com/xswt442-cmd/muxshift/desktop/internal/settings"
 )
 
 // Source memory is a preference, not an authorisation.
@@ -32,20 +25,16 @@ import (
 const (
 	// maxRememberedSources bounds the file. The bound is refused, not enforced
 	// by dropping somebody's older preferences.
-	maxRememberedSources = 50
+	maxRememberedSources = settingsstore.MaxRememberedSources
 	// maxIdentityLength is the longest address worth remembering. Anything
 	// longer is refused rather than truncated into a different address.
-	maxIdentityLength = 2048
+	maxIdentityLength = settingsstore.MaxIdentityLength
 )
 
 // sourceMemoryEntry is one remembered address. The order of the entries is
 // "most recently saved first"; a read that only matches an address does not
 // move an entry, so the order never claims a play order.
-type sourceMemoryEntry struct {
-	Address string  `json:"address"`
-	Volume  float64 `json:"volume"`
-	Muted   bool    `json:"muted"`
-}
+type sourceMemoryEntry = settingsstore.SourceMemoryEntry
 
 // sourceMemory is the settings block for those entries.
 //
@@ -54,62 +43,7 @@ type sourceMemoryEntry struct {
 // decides whether a newly added source updates an entry; it is separate from On
 // because "use what you already know" and "keep learning new addresses" are
 // different choices.
-type sourceMemory struct {
-	On       bool                `json:"on"`
-	Remember bool                `json:"remember"`
-	Entries  []sourceMemoryEntry `json:"entries"`
-}
-
-// clone copies the entries, so a draft and the applied settings never share a
-// backing array.
-func (m sourceMemory) clone() sourceMemory {
-	next := m
-	next.Entries = append([]sourceMemoryEntry(nil), m.Entries...)
-	return next
-}
-
-// indexOf finds the entry for an identity, or -1.
-func (m sourceMemory) indexOf(identity string) int {
-	for i, entry := range m.Entries {
-		if entry.Address == identity {
-			return i
-		}
-	}
-	return -1
-}
-
-// lookup reports the remembered level and mute for an identity.
-func (m sourceMemory) lookup(identity string) (volume float64, muted bool, ok bool) {
-	if i := m.indexOf(identity); i >= 0 {
-		return m.Entries[i].Volume, m.Entries[i].Muted, true
-	}
-	return 0, false, false
-}
-
-// set records a level and mute for an identity, newest first. The refusal is a
-// sentence for the page, not an error: not remembering an address is normal.
-func (m *sourceMemory) set(identity string, volume float64, muted bool) (bool, string) {
-	if i := m.indexOf(identity); i >= 0 {
-		if m.Entries[i].Volume == volume && m.Entries[i].Muted == muted {
-			return false, ""
-		}
-		m.Entries = append(m.Entries[:i], m.Entries[i+1:]...)
-		m.Entries = append([]sourceMemoryEntry{{Address: identity, Volume: volume, Muted: muted}}, m.Entries...)
-		return true, ""
-	}
-	if len(m.Entries) >= maxRememberedSources {
-		return false, fmt.Sprintf("%d addresses are already remembered; clear some before adding another", len(m.Entries))
-	}
-	m.Entries = append([]sourceMemoryEntry{{Address: identity, Volume: volume, Muted: muted}}, m.Entries...)
-	return true, ""
-}
-
-// clear forgets every entry and reports how many were forgotten.
-func (m *sourceMemory) clear() int {
-	n := len(m.Entries)
-	m.Entries = nil
-	return n
-}
+type sourceMemory = settingsstore.SourceMemory
 
 // normalizeSourceIdentity turns an address a person typed into the identity the
 // settings file stores, or explains why it will not be remembered.
@@ -118,67 +52,37 @@ func (m *sourceMemory) clear() int {
 // A `file:` URL is refused because the player's own open path does not accept
 // one either; remembering it would store something this build cannot open.
 func normalizeSourceIdentity(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return "", errors.New("the address is empty")
-	}
-	if strings.HasPrefix(strings.ToLower(trimmed), "file:") {
-		return "", errors.New("file: addresses are not remembered yet; add the local path instead")
-	}
-	if strings.Contains(trimmed, "://") {
-		return mediauri.NormalizeHTTPIdentity(trimmed)
-	}
-	return normalizeLocalIdentity(trimmed)
+	return settingsstore.NormalizeIdentity(raw)
 }
 
 // normalizeLocalIdentity makes one spelling of a path. Symbolic links are not
 // resolved: two paths to one file are two identities, which costs a preference
 // and never applies one file's level to another file.
 func normalizeLocalIdentity(raw string) (string, error) {
-	if !filepath.IsAbs(raw) {
-		return "", fmt.Errorf("only absolute local paths are remembered, and %q is relative", raw)
-	}
-	abs, err := filepath.Abs(raw)
-	if err != nil {
-		return "", fmt.Errorf("this path cannot be read: %v", err)
-	}
-	fixed := filepath.Clean(abs)
-	if runtime.GOOS == "windows" {
-		fixed = strings.ToLower(fixed)
-	}
-	if len(fixed) > maxIdentityLength {
-		return "", fmt.Errorf("the path is longer than %d characters, so it is not remembered", maxIdentityLength)
-	}
-	return fixed, nil
+	return settingsstore.NormalizeLocalIdentity(raw)
 }
 
 // identityOf is the identity for an item's address, or "" when the address
 // cannot be remembered. Callers treat "" as "no preference".
 func identityOf(uri string) string {
-	identity, err := normalizeSourceIdentity(uri)
-	if err != nil {
-		return ""
-	}
-	return identity
+	return settingsstore.IdentityOf(uri)
 }
 
 // identityDigest names an identity in a log line without printing it. The first
 // characters of an http address are always "https://", so a prefix would say
 // nothing; a digest prefix distinguishes two entries without revealing either.
 func identityDigest(identity string) string {
-	sum := sha256.Sum256([]byte(identity))
-	return hex.EncodeToString(sum[:])[:8]
+	return settingsstore.IdentityDigest(identity)
 }
 
 // memoryDigest names the whole set, so two different remembered sets do not log
 // the same summary.
 func memoryDigest(m sourceMemory) string {
-	parts := make([]string, 0, len(m.Entries))
-	for _, entry := range m.Entries {
-		parts = append(parts, entry.Address)
-	}
-	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
-	return hex.EncodeToString(sum[:])[:8]
+	return settingsstore.MemoryDigest(m)
+}
+
+func validateSourceMemory(m sourceMemory) error {
+	return settingsstore.ValidateSourceMemory(m)
 }
 
 // applySourceMemory installs a remembered level and mute on a source. It reads
@@ -193,7 +97,7 @@ func (a *appState) applySourceMemory(it *item) {
 	if identity == "" {
 		return
 	}
-	volume, muted, ok := memory.lookup(identity)
+	volume, muted, ok := memory.Lookup(identity)
 	if !ok {
 		return
 	}
@@ -261,7 +165,7 @@ func (a *appState) rememberSource(it *item) {
 	// The applied settings own the copy that will be saved; the draft is left
 	// alone so a page someone is editing is not rewritten underneath them.
 	next := cloneSettings(a.settings)
-	changed, refusal := next.SourceMemory.set(identity, it.volume, it.muted)
+	changed, refusal := next.SourceMemory.Set(identity, it.volume, it.muted)
 	if refusal != "" {
 		log.Printf("source memory: %s", refusal)
 		return

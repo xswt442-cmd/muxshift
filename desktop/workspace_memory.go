@@ -4,36 +4,14 @@
 package main
 
 import (
-	"fmt"
 	"log"
 	"strings"
 
 	"github.com/egoist/mygo"
+	settingsstore "github.com/xswt442-cmd/muxshift/desktop/internal/settings"
 )
 
-// workspaceMemory is what a restart can put back. Page and the pane modes are
-// names rather than numbers so a file written by one build stays readable by
-// the next one, and an unknown name is a validation error instead of a silent
-// jump to the stage.
-type workspaceMemory struct {
-	// On is a person's answer to "keep the window as it is"; off means the
-	// start page and the size rule decide, exactly as before this existed.
-	On bool `json:"on"`
-
-	// Page is the page the window was on. Empty means "use startPage".
-	Page string `json:"page,omitempty"`
-
-	X      int `json:"x"`
-	Y      int `json:"y"`
-	Width  int `json:"width"`
-	Height int `json:"height"`
-
-	// Rail, Inspector and Dock are "auto", "open" or "closed": auto follows
-	// the window-size rule, the other two are a person's explicit choice.
-	Rail      string `json:"rail"`
-	Inspector string `json:"inspector"`
-	Dock      string `json:"dock"`
-}
+type workspaceMemory = settingsstore.WorkspaceMemory
 
 // paneModeName is the stored spelling of a pane mode.
 func paneModeName(m paneMode) string {
@@ -84,8 +62,7 @@ func workspaceID(w workspace) (string, bool) {
 
 // parseWorkspaceID reads a stored page name.
 func parseWorkspaceID(id string) (workspace, bool) {
-	// P10 keeps old workspace snapshots readable while directing the retired
-	// standalone pages to the stage console that owns those controls now.
+	// Legacy source and mixer pages restore to the stage console.
 	if id == "sources" || id == "mixer" {
 		return workspaceStage, true
 	}
@@ -97,44 +74,14 @@ func parseWorkspaceID(id string) (workspace, bool) {
 	return workspaceStage, false
 }
 
-// validateWorkspaceMemory rejects a remembered shape the window cannot honour.
-// A frame smaller than the workbench's own minimum, or a page or pane name this
-// build does not know, would leave the next start in a state nobody chose.
 func validateWorkspaceMemory(w workspaceMemory) error {
-	if !w.On {
-		return nil
-	}
-	if w.Page != "" {
-		if _, ok := parseWorkspaceID(w.Page); !ok {
-			return fmt.Errorf("workspace page %q is not a page this build has", w.Page)
-		}
-	}
-	for name, value := range map[string]string{
-		"rail": w.Rail, "inspector": w.Inspector, "dock": w.Dock,
-	} {
-		if _, ok := parsePaneMode(value); !ok {
-			return fmt.Errorf("workspace %s %q is not auto, open or closed", name, value)
-		}
-	}
-	if w.Width < minWorkspaceWidth || w.Width > maxWorkspaceSide {
-		return fmt.Errorf("workspace width %d is not between %d and %d", w.Width, minWorkspaceWidth, maxWorkspaceSide)
-	}
-	if w.Height < minWorkspaceHeight || w.Height > maxWorkspaceSide {
-		return fmt.Errorf("workspace height %d is not between %d and %d", w.Height, minWorkspaceHeight, maxWorkspaceSide)
-	}
-	if w.X < -maxWorkspaceSide || w.X > maxWorkspaceSide || w.Y < -maxWorkspaceSide || w.Y > maxWorkspaceSide {
-		return fmt.Errorf("workspace position %d,%d is outside any screen", w.X, w.Y)
-	}
-	return nil
+	return w.Validate()
 }
 
 const (
-	// The smallest frame this build is willing to restore. It is smaller than
-	// the workbench's content minimum on purpose: the fold rules decide what
-	// fits, and refusing a size a person actually had would be worse.
-	minWorkspaceWidth  = 320
-	minWorkspaceHeight = 240
-	maxWorkspaceSide   = 20000
+	minWorkspaceWidth  = settingsstore.MinWorkspaceWidth
+	minWorkspaceHeight = settingsstore.MinWorkspaceHeight
+	maxWorkspaceSide   = settingsstore.MaxWorkspaceSide
 )
 
 // clampWorkspace keeps a remembered frame reachable on the screens that exist

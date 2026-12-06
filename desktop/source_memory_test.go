@@ -96,30 +96,30 @@ func TestRememberedEntriesKeepTheNewestFirst(t *testing.T) {
 	var memory sourceMemory
 	for i := 0; i < maxRememberedSources; i++ {
 		identity := "https://example.com/" + string(rune('a'+i%26)) + string(rune('a'+i/26)) + ".m3u8"
-		if _, refusal := memory.set(identity, 0.5, false); refusal != "" {
+		if _, refusal := memory.Set(identity, 0.5, false); refusal != "" {
 			t.Fatalf("entry %d refused: %s", i, refusal)
 		}
 	}
 	if len(memory.Entries) != maxRememberedSources {
 		t.Fatalf("kept %d entries, want %d", len(memory.Entries), maxRememberedSources)
 	}
-	changed, refusal := memory.set("https://example.com/new.m3u8", 0.25, true)
+	changed, refusal := memory.Set("https://example.com/new.m3u8", 0.25, true)
 	if changed || refusal == "" {
 		t.Fatalf("a 51st address was accepted (changed=%v, refusal=%q)", changed, refusal)
 	}
 	// Updating an address already remembered is allowed and moves it to the front.
 	oldest := memory.Entries[len(memory.Entries)-1].Address
-	changed, refusal = memory.set(oldest, 0.75, true)
+	changed, refusal = memory.Set(oldest, 0.75, true)
 	if !changed || refusal != "" {
 		t.Fatalf("updating a remembered address failed (changed=%v, refusal=%q)", changed, refusal)
 	}
 	if memory.Entries[0].Address != oldest || memory.Entries[0].Volume != 0.75 || !memory.Entries[0].Muted {
 		t.Fatalf("the updated entry is not first or not updated: %+v", memory.Entries[0])
 	}
-	if again, _ := memory.set(oldest, 0.75, true); again {
+	if again, _ := memory.Set(oldest, 0.75, true); again {
 		t.Fatalf("writing the same level again reported a change")
 	}
-	if forgotten := memory.clear(); forgotten != maxRememberedSources {
+	if forgotten := memory.Clear(); forgotten != maxRememberedSources {
 		t.Fatalf("cleared %d entries, want %d", forgotten, maxRememberedSources)
 	}
 }
@@ -536,7 +536,7 @@ func TestAClearInTheDraftStillEmptiesTheList(t *testing.T) {
 		{Address: "https://example.com/b.m3u8", Volume: 0.6},
 	}}
 	app.beginDraft(app.settings)
-	app.settingsDraft.SourceMemory.clear()
+	app.settingsDraft.SourceMemory.Clear()
 	app.draftCleared = true
 	app.applySettingsCommand()
 	if app.settingsErr != "" {

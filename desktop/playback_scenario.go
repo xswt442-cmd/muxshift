@@ -154,8 +154,8 @@ func budgetBody(window *mygo.Window, a *appState, dir string) {
 	}
 
 	mygoRunOnMain(func() {
-		logf(scenario, "the file asks for %s", a.settings.DVR.line())
-		logf(scenario, "in force for a buffer opened now: %s from %s", a.budget.line(), a.budgetFrom)
+		logf(scenario, "the file asks for %s", a.settings.DVR.Line())
+		logf(scenario, "in force for a buffer opened now: %s from %s", a.budget.Line(), a.budgetFrom)
 		// The numbers in force are the file's numbers unless a flag was typed;
 		// both cases have to agree with the rule the app names.
 		if strings.Contains(a.budgetFrom, "settings file") {
@@ -179,7 +179,7 @@ func budgetBody(window *mygo.Window, a *appState, dir string) {
 		} else {
 			logf(scenario, "could not read back %s: %v", a.settingsPath, err)
 		}
-		logf(scenario, "after apply: %s from %s", a.budget.line(), a.budgetFrom)
+		logf(scenario, "after apply: %s from %s", a.budget.Line(), a.budgetFrom)
 		check(a.runtimeConfig.dvrRecordingBytes == a.budget.RecordingBytes &&
 			a.runtimeConfig.dvrMaxBytes == a.budget.MaxBytes,
 			"the buffer follows the budget the page just applied")

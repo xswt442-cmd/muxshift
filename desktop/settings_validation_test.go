@@ -110,6 +110,35 @@ func TestValidateSettingsRejectsUnknownLanguage(t *testing.T) {
 	}
 }
 
+func TestPersistedValidatorsAcceptCurrentSettingsChoices(t *testing.T) {
+	app := &appState{}
+	check := func(field string, choices []choiceOption, assign func(*settings, string)) {
+		for _, choice := range choices {
+			value := defaultSettings()
+			assign(&value, choice.value)
+			if err := validateSettings(value); err != nil {
+				t.Errorf("%s UI choice %q is rejected: %v", field, choice.value, err)
+			}
+		}
+	}
+	check("theme", app.themeChoices(), func(s *settings, value string) { s.Theme = value })
+	check("font", app.fontChoices(), func(s *settings, value string) { s.FontFamily = value })
+	check("text scale", app.textScaleChoices(), func(s *settings, value string) { s.TextScale = value })
+	check("console layout", app.consoleLayoutChoices(), func(s *settings, value string) { s.ConsoleLayout = value })
+	check("start page", app.startPageChoices(), func(s *settings, value string) { s.StartPage = value })
+	for _, page := range workspaceNames {
+		value := defaultSettings()
+		value.Workspace = settingsWorkspaceForTest(page.id)
+		if err := validateSettings(value); err != nil {
+			t.Errorf("workspace UI page %q is rejected: %v", page.id, err)
+		}
+	}
+}
+
+func settingsWorkspaceForTest(page string) workspaceMemory {
+	return workspaceMemory{On: true, Page: page, Width: 800, Height: 600, Rail: "auto", Inspector: "auto", Dock: "auto"}
+}
+
 func TestAboutVersionComparisonAndReleaseURLValidation(t *testing.T) {
 	cases := []struct {
 		current string

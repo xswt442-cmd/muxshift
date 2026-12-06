@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/netip"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -108,6 +109,28 @@ func NormalizeIdentity(raw string) (string, error) {
 		return mediauri.NormalizeHTTPIdentity(trimmed)
 	}
 	return NormalizeLocalIdentity(trimmed)
+}
+
+// migrateLegacyIPv6Identity repairs an unbracketed IPv6 authority from older
+// settings files while preserving the source's saved preferences.
+func migrateLegacyIPv6Identity(raw string) (string, bool) {
+	scheme, rest, ok := strings.Cut(raw, "://")
+	if !ok {
+		return raw, false
+	}
+	separator := strings.IndexByte(rest, '/')
+	authority, path := rest, ""
+	if separator >= 0 {
+		authority, path = rest[:separator], rest[separator:]
+	}
+	if strings.ContainsAny(path, "?#") {
+		return raw, false
+	}
+	ip, err := netip.ParseAddr(authority)
+	if err != nil || !ip.Is6() || ip.Zone() != "" {
+		return raw, false
+	}
+	return strings.ToLower(scheme) + "://[" + strings.ToLower(authority) + "]" + path, true
 }
 
 // NormalizeLocalIdentity makes one spelling of an absolute local path.

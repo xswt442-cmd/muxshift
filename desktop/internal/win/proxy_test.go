@@ -47,7 +47,9 @@ func TestApplyProxyKeepsAnExistingSetting(t *testing.T) {
 	t.Setenv("http_proxy", "")
 	t.Setenv("https_proxy", "")
 	t.Setenv("HTTP_PROXY", "http://env.example:3128")
-	if got := ApplyProxy(); got != "" {
+	if got := applyProxy(func() (string, string, string, bool) {
+		return "win.example:3128", "win.example:3128", "", true
+	}); got != "" {
 		t.Fatalf("ApplyProxy overrode the environment with %q", got)
 	}
 }
@@ -57,7 +59,9 @@ func TestWinProxySupportsLowercaseEnvAndProxyOverride(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "")
 	t.Setenv("http_proxy", "http://env.example:3128")
 	t.Setenv("https_proxy", "")
-	if got := ApplyProxy(); got != "" {
+	if got := applyProxy(func() (string, string, string, bool) {
+		return "win.example:3128", "win.example:3128", "", true
+	}); got != "" {
 		t.Fatalf("ApplyProxy overrode lowercase HTTP_PROXY with %q", got)
 	}
 

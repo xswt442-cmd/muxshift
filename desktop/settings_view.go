@@ -193,10 +193,7 @@ func (a *appState) settingsForm(c *ui.Context) {
 			{"zh", "中文"},
 			{"en", "English"},
 		})
-		a.choiceRow(c, a.tr("Open on", "启动页"), "settings-start", &a.settingsDraft.StartPage, []choiceOption{
-			{"stage", a.tr("Stage", "舞台")},
-			{"sources", a.tr("Sources", "来源")},
-		})
+		a.choiceRow(c, a.tr("Open on", "启动页"), "settings-start", &a.settingsDraft.StartPage, a.startPageChoices())
 		a.settingsSlider(c, a.tr("Nudge step", "微调步长"), &a.settingsDraft.NudgeStep, 0.02, 1)
 		a.checkboxRow(c, &a.settingsDraft.Workspace.On, a.tr("Reopen the window where I left it", "记住窗口位置与页面"), false, "")
 		ui.Text(c, a.tr("Keys", "快捷键")).FontSize(textMicro).TextColor(colorDim).Padding(spaceSm, 0)
@@ -244,11 +241,7 @@ func (a *appState) settingsForm(c *ui.Context) {
 			FontSize(textMicro).TextColor(colorTextDim).Wrap()
 		before := appearanceOf(a.settingsDraft)
 		a.choiceRow(c, a.tr("Colour theme", "配色"), "settings-theme", &a.settingsDraft.Theme, a.themeChoices())
-		a.choiceRow(c, a.tr("Text size", "字号"), "settings-scale", &a.settingsDraft.TextScale, []choiceOption{
-			{"compact", a.tr("Compact", "紧凑")},
-			{"standard", a.tr("Standard", "标准")},
-			{"large", a.tr("Large", "大")},
-		})
+		a.choiceRow(c, a.tr("Text size", "字号"), "settings-scale", &a.settingsDraft.TextScale, a.textScaleChoices())
 		a.choiceRow(c, a.tr("Font", "字体"), "settings-font", &a.settingsDraft.FontFamily, a.fontChoices())
 		a.checkboxRow(c, &a.settingsDraft.Compact, a.tr("Tighter spacing", "更紧凑的间距"), false, "")
 		a.checkboxRow(c, &a.settingsDraft.DockOpen, a.tr("Show the timeline under the stage", "在画布下方显示时间线"), false, "")
@@ -260,10 +253,7 @@ func (a *appState) settingsForm(c *ui.Context) {
 		}
 		ui.Text(c, a.tr("Console layout is saved with Apply.", "控制台布局会随“应用”保存。")).
 			FontSize(textMicro).TextColor(colorTextDim).Wrap()
-		a.choiceRow(c, a.tr("Console layout", "控制台布局"), "settings-console", &a.settingsDraft.ConsoleLayout, []choiceOption{
-			{consolePanels, a.tr("Panels", "面板")},
-			{consoleRows, a.tr("One row per source", "每源一行")},
-		})
+		a.choiceRow(c, a.tr("Console layout", "控制台布局"), "settings-console", &a.settingsDraft.ConsoleLayout, a.consoleLayoutChoices())
 	case "DVR":
 		ui.Text(c, a.tr("These limits apply to newly opened replay buffers.", "这些设置适用于新开的回放缓存。")).Wrap()
 		values := a.settingsDraft.DVR.FieldValues()
@@ -300,6 +290,25 @@ func (a *appState) themeChoices() []choiceOption {
 		out = append(out, choiceOption{pack.name, a.tr(pack.label, pack.labelZH)})
 	}
 	return out
+}
+
+func (a *appState) startPageChoices() []choiceOption {
+	return []choiceOption{{"stage", a.tr("Stage", "舞台")}, {"sources", a.tr("Sources", "来源")}}
+}
+
+func (a *appState) textScaleChoices() []choiceOption {
+	return []choiceOption{
+		{"compact", a.tr("Compact", "紧凑")},
+		{"standard", a.tr("Standard", "标准")},
+		{"large", a.tr("Large", "大")},
+	}
+}
+
+func (a *appState) consoleLayoutChoices() []choiceOption {
+	return []choiceOption{
+		{consolePanels, a.tr("Panels", "面板")},
+		{consoleRows, a.tr("One row per source", "每源一行")},
+	}
 }
 
 func (a *appState) fontChoices() []choiceOption {

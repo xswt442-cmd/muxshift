@@ -14,16 +14,6 @@ const (
 	languageEN   = "en"
 )
 
-// validLanguageSetting checks the stored spelling directly. Validation rejects
-// an unknown value instead of letting normalization hide it as automatic.
-func validLanguageSetting(value string) bool {
-	switch value {
-	case "", "auto", "zh", "en", "zh-cn", "zh-hans", "zh-tw", "zh-hant":
-		return true
-	}
-	return false
-}
-
 // normalizeLanguage maps a validated setting onto one of the three modes the
 // window implements. Simplified and traditional Chinese spellings share the
 // Chinese UI because both resource sets are the same language.

@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	renameAttempts          = 5
+	renameAttempts          = 7
 	windowsSharingViolation = syscall.Errno(32)
 )
 

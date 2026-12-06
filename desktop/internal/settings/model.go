@@ -93,7 +93,7 @@ func Same(a, b Settings) bool {
 
 // ValidLanguage accepts the stored spellings supported by the window.
 func ValidLanguage(value string) bool {
-	switch value {
+	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "", LanguageAuto, LanguageZH, LanguageEN,
 		"zh-cn", LanguageZHHans, "zh-tw", "zh-hant":
 		return true

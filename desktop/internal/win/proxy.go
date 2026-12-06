@@ -21,10 +21,14 @@ import (
 // An environment that already names a proxy is left alone: it is the more
 // specific instruction.
 func ApplyProxy() string {
+	return applyProxy(windowsProxy)
+}
+
+func applyProxy(readWindowsProxy func() (string, string, string, bool)) string {
 	if proxyFromEnvironment() != "" {
 		return ""
 	}
-	httpProxy, httpsProxy, override, ok := windowsProxy()
+	httpProxy, httpsProxy, override, ok := readWindowsProxy()
 	if !ok {
 		return ""
 	}

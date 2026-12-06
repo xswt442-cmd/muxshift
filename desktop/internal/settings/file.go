@@ -58,6 +58,25 @@ func Load(path string) (Settings, string) {
 		}
 		return defaults, fmt.Sprintf("%s has data after the settings object (%v); using the defaults", path, err)
 	}
+	seen := make(map[string]bool, len(loaded.SourceMemory.Entries))
+	seenMigrated := make(map[string]bool, len(loaded.SourceMemory.Entries))
+	entries := make([]SourceMemoryEntry, 0, len(loaded.SourceMemory.Entries))
+	for _, entry := range loaded.SourceMemory.Entries {
+		address, migrated := migrateLegacyIPv6Identity(entry.Address)
+		entry.Address = address
+		_, exists := seen[entry.Address]
+		if exists && (migrated || seenMigrated[entry.Address]) {
+			// Entries are newest first. Collapse only a collision involving a
+			// migrated spelling; unrelated duplicates remain invalid below.
+			continue
+		}
+		if !exists {
+			seen[entry.Address] = true
+			seenMigrated[entry.Address] = migrated
+		}
+		entries = append(entries, entry)
+	}
+	loaded.SourceMemory.Entries = entries
 	if err := loaded.Validate(); err != nil {
 		return defaults, fmt.Sprintf("%s does not validate (%v); using the defaults", path, err)
 	}

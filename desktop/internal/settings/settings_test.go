@@ -121,6 +121,33 @@ func TestSourceMemoryNormalisesAndRefusesSecrets(t *testing.T) {
 	}
 }
 
+func TestLoadMigratesLegacyUnbracketedIPv6SourceMemory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	body := `{"sourceMemory":{"on":true,"remember":true,"entries":[{"address":"http://2001:0DB8:0000:0000:0000:0000:0000:0001","volume":0.7,"muted":true},{"address":"http://[2001:0db8:0000:0000:0000:0000:0000:0001]","volume":0.35,"muted":false}]}}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, note := Load(path)
+	if note != "" {
+		t.Fatalf("legacy settings rejected: %s", note)
+	}
+	entry := got.SourceMemory.Entries[0]
+	if entry.Address != "http://[2001:0db8:0000:0000:0000:0000:0000:0001]" || entry.Volume != 0.7 || !entry.Muted || len(got.SourceMemory.Entries) != 1 {
+		t.Fatalf("legacy preference = %#v", entry)
+	}
+}
+
+func TestLoadStillRejectsPreexistingDuplicateSourceMemory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	body := `{"sourceMemory":{"entries":[{"address":"http://example.test/a","volume":0.7},{"address":"http://example.test/a","volume":0.3}]}}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, note := Load(path); note == "" {
+		t.Fatal("a preexisting duplicate identity was silently accepted")
+	}
+}
+
 func TestBudgetInForceValidatesTheWinningBudget(t *testing.T) {
 	from := BuiltinDVRBudget()
 	flags := from

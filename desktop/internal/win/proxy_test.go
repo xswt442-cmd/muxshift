@@ -99,6 +99,68 @@ func TestWinProxySupportsLowercaseEnvAndProxyOverride(t *testing.T) {
 	}
 }
 
+func TestWinProxyReadsEachLowercaseEnvironmentKey(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		primary  string
+		fallback string
+	}{
+		{name: "http", primary: "HTTP_PROXY", fallback: "http_proxy"},
+		{name: "https", primary: "HTTPS_PROXY", fallback: "https_proxy"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("HTTP_PROXY", "")
+			t.Setenv("http_proxy", "")
+			t.Setenv("HTTPS_PROXY", "")
+			t.Setenv("https_proxy", "")
+			const value = "http://env.example:3128"
+			t.Setenv(test.fallback, value)
+			if got := environmentValue(test.primary, test.fallback); got != value {
+				t.Fatalf("environmentValue(%s, %s) = %q, want %q", test.primary, test.fallback, got, value)
+			}
+			if got := ApplyProxy(); got != "" {
+				t.Fatalf("ApplyProxy overrode lowercase %s with %q", test.fallback, got)
+			}
+		})
+	}
+}
+
+func TestWinProxyHonorsLowercaseNoProxy(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "")
+	t.Setenv("http_proxy", "")
+	t.Setenv("HTTPS_PROXY", "")
+	t.Setenv("https_proxy", "http://env.example:3128")
+	t.Setenv("NO_PROXY", "")
+	t.Setenv("no_proxy", "direct.example")
+
+	transport := &http.Transport{}
+	installWindowsProxyOverride(transport, "other.example")
+	proxyFor := func(raw string) string {
+		request, err := http.NewRequest(http.MethodGet, raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxy, err := transport.Proxy(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if proxy == nil {
+			return ""
+		}
+		return proxy.String()
+	}
+
+	if got := proxyFor("https://direct.example/live.m3u8"); got != "" {
+		t.Fatalf("lowercase no_proxy was ignored: %q", got)
+	}
+	if got := proxyFor("https://media.example/live.m3u8"); got != "http://env.example:3128" {
+		t.Fatalf("lowercase https_proxy was ignored: %q", got)
+	}
+	if got := proxyFor("https://other.example/live.m3u8"); got != "" {
+		t.Fatalf("ProxyOverride rule was ignored next to no_proxy: %q", got)
+	}
+}
+
 func TestWindowsProxyOverrideUsesDefaultTransport(t *testing.T) {
 	target, err := url.Parse("http://proxy.example:3128")
 	if err != nil {

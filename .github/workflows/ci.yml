@@ -85,6 +85,9 @@ jobs:
       - name: Build scenarios
         if: runner.os == 'Linux'
         run: go build -tags scenarios -o "$RUNNER_TEMP/muxshift-scenarios" .
+      - name: Test scenarios
+        if: runner.os == 'Linux'
+        run: go test -race -tags scenarios ./...
       - name: Check version resource
         if: runner.os == 'Windows'
         shell: pwsh
@@ -170,7 +173,12 @@ jobs:
           README.md README.en.md CHANGELOG.md
           docs/development/ARCHITECTURE.zh-CN.md
           docs/development/ARCHITECTURE.en.md
+          docs/development/VERIFICATION.zh-CN.md
+          docs/development/VERIFICATION.en.md
+          docs/development/RELEASE.md
+          docs/development/RELEASE.en.md
           desktop/README.md extension/README.md
+          web/README.md installer/README.md
 
   client-tests:
     name: Client and tool tests (${{ matrix.os }})

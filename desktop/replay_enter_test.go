@@ -421,7 +421,7 @@ func TestTheSeekFieldReadsSeconds(t *testing.T) {
 			t.Fatalf("parseSeekOffset(%q) = %s, want %s", c.text, got, c.want)
 		}
 	}
-	for _, text := range []string{"", "   ", "abc", "NaN", "Inf", "1,5"} {
+	for _, text := range []string{"", "   ", "abc", "NaN", "Inf", "1e20", "1,5"} {
 		_, err := parseSeekOffset(text)
 		if err == nil {
 			t.Fatalf("parseSeekOffset(%q) was accepted", text)

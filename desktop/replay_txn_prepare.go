@@ -144,14 +144,17 @@ func (a *appState) startSeekTxn(items []*item, event time.Duration) (err error) 
 	for _, hop := range plan.Hops() {
 		it, _, err := a.itemBySource(hop.Source)
 		if err != nil {
+			txn.cancel()
 			return err
 		}
 		runner := a.runnerFor(it)
 		if runner == nil {
+			txn.cancel()
 			return fmt.Errorf("%s has no replay buffer to cut from", a.name(it))
 		}
 		source, err := a.replaySeekSource(it, event)
 		if err != nil {
+			txn.cancel()
 			return err
 		}
 		txn.steps = append(txn.steps, &seekTxnStep{

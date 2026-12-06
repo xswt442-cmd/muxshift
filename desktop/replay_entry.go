@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -64,10 +63,14 @@ func parseSeekOffsetWith(text string, translate func(string, string) string) (ti
 		return 0, fmt.Errorf("%s", tr("type how many seconds into the window to go", "请输入要定位到窗口内的第几秒"))
 	}
 	value, err := strconv.ParseFloat(trimmed, 64)
-	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+	if err != nil {
 		return 0, fmt.Errorf(tr("%q is not a number of seconds", "%q 不是有效的秒数"), text)
 	}
-	return time.Duration(value * float64(time.Second)), nil
+	offset, ok := durationFromSeconds(value)
+	if !ok {
+		return 0, fmt.Errorf(tr("%q is not a number of seconds", "%q 不是有效的秒数"), text)
+	}
+	return offset, nil
 }
 
 // requestReplaySeek is what the inspector's Seek button calls. It checks the

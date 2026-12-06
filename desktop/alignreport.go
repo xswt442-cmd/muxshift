@@ -174,7 +174,11 @@ func (a *appState) alignLine() string {
 		return fmt.Sprintf(a.tr("suggestion for %s expired: %s", "%s 的建议已过期：%s"),
 			shortURI(report.Target.URI), report.Expired)
 	default:
-		return fmt.Sprintf(a.tr("suggested %+.3fs for %s (now %+.3fs)", "建议 %s 使用 %+.3fs（当前 %+.3fs）"),
+		if a.chinese() {
+			return fmt.Sprintf("建议 %s 使用 %+.3fs（当前 %+.3fs）",
+				shortURI(report.Target.URI), report.Suggested.Seconds(), report.Current.Seconds())
+		}
+		return fmt.Sprintf("suggested %+.3fs for %s (now %+.3fs)",
 			report.Suggested.Seconds(), shortURI(report.Target.URI), report.Current.Seconds())
 	}
 }

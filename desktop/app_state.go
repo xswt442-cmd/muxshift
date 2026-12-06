@@ -295,10 +295,8 @@ type uiChrome struct {
 	// panel is the page the window shows below its native stage in the P13.3
 	// experiment, and webView draws it. They stay nil unless the webview
 	// scenario asks for them, so an ordinary run never starts a second engine.
-	panel *Panel
-	// panelCalls counts the page's calls, so a log can show the page is alive.
-	panelCalls int
-	webView    *mygo.WebView
+	panel   *Panel
+	webView *mygo.WebView
 
 	// workspace is the page the rail shows. The stage page is the default so a
 	// window opened without a scenario looks exactly as it did before the rail.

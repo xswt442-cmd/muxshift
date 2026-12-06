@@ -108,6 +108,14 @@ func TestP4AlignmentReportAndStatusAreLocalized(t *testing.T) {
 	if state := app.reportOf(app.lastProbe).state(); state != "proposed" {
 		t.Fatalf("localization changed the machine state to %q", state)
 	}
+	if status := app.alignLine(); status != "建议 b.m3u8 使用 +2.000s（当前 +1.000s）" {
+		t.Fatalf("Chinese alignment status = %q", status)
+	}
+	app.settings.Language = languageEN
+	if status := app.alignLine(); status != "suggested +2.000s for b.m3u8 (now +1.000s)" {
+		t.Fatalf("English alignment status = %q", status)
+	}
+	app.settings.Language = languageZH
 
 	app.lastProbeErr = "ffprobe is not on PATH"
 	app.lastProbeFail = &probeFailure{

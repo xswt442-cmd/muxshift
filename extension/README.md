@@ -103,7 +103,6 @@ developer mode, and select **Load unpacked** to choose the extension folder.
 
 - `manifest.json`, `background.js`, `popup.html`, `popup.js`: the extension.
 - `icons/`: the toolbar icons.
-- `host/main.go`: the older native-messaging host. This version of the extension
-  does not use it and does not request `nativeMessaging`; it is kept in the tree
-  for the web session's bridge-file path and can be deleted when that path stops
-  using it.
+- `host/main.go`: source for the legacy native-messaging host and its Web import
+  protocol. The release packages distribute the loopback extension. A separate
+  build and browser registration are required to use the legacy host.

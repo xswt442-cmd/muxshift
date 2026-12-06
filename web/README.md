@@ -17,7 +17,8 @@ The service prints `http://127.0.0.1:<port>/?token=<token>` and offers:
   `Session.SetSceneAudio` and returns the new scene.
 - `POST /api/import` — `{"url": "<http(s) address>"}`; the native bridge uses
   the private `X-MuxShift-Bridge` token and the session add command to register
-  one more source.
+  one more source. Using the legacy host in `extension/host/` requires a separate
+  build and browser registration.
 - `/media/...` — the addresses given with `-media`, read from `-media-root` and
   refused outside it.
 

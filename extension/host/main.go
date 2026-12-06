@@ -34,8 +34,8 @@ const callerOrigin = "chrome-extension://agacmebmmcbkclbblmekgdkfcehehccl/"
 const maxMessage = 1 << 20
 
 // bridgeFile mirrors the file the web service leaves behind: where it listens
-// and the token the host alone uses for imports. The page token is a different
-// value, so a page that holds its cookie still cannot import anything.
+// and the token the host alone uses for imports. Page requests use a separate
+// token that grants access to the Web session and media.
 type bridgeFile struct {
 	URL   string `json:"url"`
 	Token string `json:"token"`

@@ -282,7 +282,9 @@ dock 是会话「真正知道什么」的只读视图，每个源一行：Track 
 
 `web/` 是一个 Go 包（`package main`），嵌入 `index.html`、`app.js`、`styles.css`、`tokens.css`、`icon.svg`、`icon.png` 与 `vendor/`。同一个进程提供静态页面，把一次 Core 会话以 JSON 暴露给页面，并在 `/media/` 下提供测试媒体。它只绑定回环地址（`-addr` 不是回环地址时退出），启动时打印带页面令牌的地址。页面把令牌从地址栏移除，页面请求使用 `X-MuxShift-Token`。Native Host 使用独立的 `X-MuxShift-Bridge` 头访问 `/api/import`。`/api/session`、`/api/scene` 与 `/media/` 要求页面令牌。Cookie 不是凭据。
 
-页面发送状态变更请求时必须使用 JSON，并附带与请求协议和主机一致的 `Origin`。Native Host 带 `X-MuxShift-Bridge` 的请求以该令牌认证。每个请求的 `Host` 必须是回环主机，响应不带 CORS 头。`/media/` 只接受 `.m3u8`、`.ts`、`.m4s` 与 `.mp4`，发送对应内容类型和 `X-Content-Type-Options: nosniff`，并通过 `os.OpenRoot` 阻止 `..`、符号链接或目录联接逃出 `-media-root`。一次场景改动要么整体生效，要么整体回滚，非法音量不会留下半改状态。
+页面发送状态变更请求时必须使用 JSON，并附带与请求协议和主机一致的 `Origin`。旧版 Native Host 的源码位于 `extension/host/`，使用前需单独构建并在浏览器中注册。它通过 `X-MuxShift-Bridge` 认证 Web 导入请求。
+
+每个请求的 `Host` 必须是回环主机，响应不带 CORS 头。`/media/` 只接受 `.m3u8`、`.ts`、`.m4s` 与 `.mp4`，发送对应内容类型和 `X-Content-Type-Options: nosniff`，并通过 `os.OpenRoot` 阻止 `..`、符号链接或目录联接逃出 `-media-root`。一次场景改动要么整体生效，要么整体回滚，非法音量不会留下半改状态。
 
 页面用 hls.js（`web/vendor/` 中的 1.7.4 light 构建，Apache-2.0）配合 Media Source Extensions 播放 HLS。该浏览器功能是播放本地 HLS 的前提。MP4 直接交给媒体元素。`GET /api/session` 给出源、轨与当前场景，`POST /api/scene` 用 `SetSceneVideo` 与 `SetSceneAudio` 改场景。桌面端与 Web 端共享同一套 Core 语义：画面来自一路，声音可以来自另一路，音量与静音各自独立，未选中的音轨被移除并静音。
 

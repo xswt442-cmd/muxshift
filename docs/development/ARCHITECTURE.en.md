@@ -418,7 +418,7 @@ The popup distinguishes scanning, pairing, sending, and desktop acceptance. Acce
 
 The extension checks that resolved and selected addresses use HTTP(S), name a host, and contain no credentials. Pairing, health checks, and delivery use the fixed loopback origin. A supported site resolver runs in the page and mirror probes omit credentials. The desktop uses the same source import command as Stage → Sources.
 
-A release ships the extension in an `extension` folder beside `muxshift.exe`, and the Settings → About "Browser extension" section shows that folder and opens it in the file manager; loading it unpacked and pairing are the user's actions, and the program installs nothing into the browser. The old native-messaging program in `extension/host/` is not used by the extension in this version; it is kept only for the web session's `bridge.json` import path.
+A release ships the loopback extension in an `extension` folder beside `muxshift.exe`. Settings → About shows that folder and opens it in the file manager. The user loads the unpacked extension and pairs it with the desktop. The legacy native-messaging host for Web imports lives in `extension/host/` and requires a separate build and browser registration.
 
 ## Separation experiment
 

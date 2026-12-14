@@ -124,6 +124,9 @@ $docs = Join-Path $out "docs"
 New-Item -ItemType Directory -Force -Path $docs | Out-Null
 Copy-Item (Join-Path $root "README.md") (Join-Path $docs "README.md") -Force
 Copy-Item (Join-Path $root "README.en.md") (Join-Path $docs "README.en.md") -Force
+$docsLogo = Join-Path $docs "logo\transparent-bg"
+New-Item -ItemType Directory -Force -Path $docsLogo | Out-Null
+Copy-Item -LiteralPath (Join-Path $root "logo\transparent-bg\muxshift-logo-256.png") -Destination $docsLogo -Force
 $hostExe = (Get-Process -Id $PID).Path
 & $hostExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "scripts\thirdparty.ps1") -Out (Join-Path $docs "THIRD-PARTY.md") | Out-Null
 if ($LASTEXITCODE -ne 0) {

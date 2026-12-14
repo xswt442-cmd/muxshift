@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="web/icon.svg" alt="MuxShift" width="88" height="88">
+  <img src="logo/transparent-bg/muxshift-logo-256.png" alt="MuxShift" width="88" height="88">
   <h1>MuxShift</h1>
   <p>Several media sources in one session: a scene picks what is seen and heard, and one event timeline aligns them</p>
   <p>

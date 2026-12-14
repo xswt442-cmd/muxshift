@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="web/icon.svg" alt="MuxShift" width="88" height="88">
+  <img src="logo/transparent-bg/muxshift-logo-256.png" alt="MuxShift" width="88" height="88">
   <h1>MuxShift</h1>
   <p>把多路音视频放进同一个会话，由场景决定看哪路、听哪路，并在事件时间轴上对齐它们</p>
   <p>

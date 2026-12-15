@@ -6,7 +6,7 @@ require (
 	github.com/egoist/mygo v0.8.4-0.20261109165344-5a2f9c65b92c
 	github.com/lobehub/lobe-mygo v0.0.0-20261116124832-d88b4ad7f238
 	github.com/xswt442-cmd/muxshift v0.0.0
-	golang.org/x/text v0.43.0
+	golang.org/x/text v0.45.0
 )
 
 replace github.com/xswt442-cmd/muxshift => ../

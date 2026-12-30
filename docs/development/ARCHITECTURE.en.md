@@ -114,7 +114,9 @@ zero. Only the last reload owns the source. Window and session agree after a
 removal. An HLS source added at runtime can become ready. An unreachable address
 may remain at `ready=false`, `err=nil`, in which case the interface shows "not
 ready" instead of inventing a reason. The desktop currently pins MyGo at
-`5a2f9c6` (MIT) for native Windows playback. Other media engines are not current
+`v1.0.0-beta.19` (retained reactive UI, MIT) for native Windows playback and no
+longer depends on `lobe-mygo` (icons and draggable panels live in
+`desktop/icons.go` and `desktop/panels.go`). Other media engines are not current
 dependencies and would require separate licence, distribution and integration
 work.
 

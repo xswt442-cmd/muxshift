@@ -4,6 +4,38 @@
 
 This changelog records completed changes that matter to someone using MuxShift. GitHub Release notes come from the matching tagged section, not a separately maintained summary.
 
+## [0.0.7] - 2026-12-30
+
+### 简体中文
+
+**变更**
+
+- 桌面端升级至 `github.com/egoist/mygo v1.0.0-beta.19`，界面迁移到 MyGo 1.0 保留式响应式引擎，保持舞台视频元素挂载在树中不因页面或窗口大小变化重建。
+- 移除已停留在 pre-1.0 的 `github.com/lobehub/lobe-mygo` 依赖，以本地 `desktop/icons.go`（25 个 Lucide SVG 图标，ISC 许可）与 `desktop/panels.go`（可拖拽底栏与侧边栏）替代。
+- 根模块与桌面模块的 `github.com/bluenviron/gohlslib/v2` 升级至 `v2.4.10`。
+- `.github/dependabot.yml` 的 3 组更新目标分支统一调整为 `dev`。
+
+**修复**
+
+- 修复 MyGo 1.0 迁移后窗口尺寸变化不驱动工作台布局与舞台尺寸重算的问题。
+- 补齐播放退役队列在保留式视图下的 16ms 驱动泵，并让 200ms 时间轴节拍仅刷新时钟文本而不重建控件。
+- 适配 MyGo 1.0 `VideoPlayer.publish` 行为，测试桩改用 `ui.NewVideoPlayer` 初始化。
+
+### English
+
+**Changed**
+
+- Upgraded the desktop client to `github.com/egoist/mygo v1.0.0-beta.19` and migrated the UI to MyGo 1.0's retained reactive engine while keeping stage video elements mounted across workspace and resize updates.
+- Removed `github.com/lobehub/lobe-mygo` (pinned to pre-1.0 MyGo), replacing it with local `desktop/icons.go` (25 Lucide SVG icons, ISC license) and `desktop/panels.go` (draggable bottom dock and side rail).
+- Upgraded `github.com/bluenviron/gohlslib/v2` to `v2.4.10` in both the root and desktop modules.
+- Configured `.github/dependabot.yml` so all three update ecosystems target `dev`.
+
+**Fixed**
+
+- Fixed workbench layout and stage sizing remaining stale on window resize after the retained-mode migration.
+- Added a 16ms retirement/close-queue pump for retained views and updated the 200ms playhead ticker to refresh clock readouts without rebuilding controls.
+- Initialized the late-decode retry test player with `ui.NewVideoPlayer` to match MyGo 1.0 `VideoPlayer.publish`.
+
 ## [0.0.6] - 2026-12-06
 
 ### 简体中文

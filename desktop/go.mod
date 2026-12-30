@@ -12,11 +12,11 @@ require (
 replace github.com/xswt442-cmd/muxshift => ../
 
 require (
-	github.com/abema/go-mp4 v1.7.4 // indirect
+	github.com/abema/go-mp4 v1.8.0 // indirect
 	github.com/asticode/go-astikit v0.30.0 // indirect
 	github.com/asticode/go-astits v1.17.0 // indirect
-	github.com/bluenviron/gohlslib/v2 v2.4.9 // indirect
-	github.com/bluenviron/mediacommon/v2 v2.10.1 // indirect
+	github.com/bluenviron/gohlslib/v2 v2.4.10 // indirect
+	github.com/bluenviron/mediacommon/v2 v2.11.0 // indirect
 	github.com/ebitengine/purego v0.11.1 // indirect
 	github.com/go-text/typesetting v0.3.5 // indirect
 	github.com/google/uuid v1.3.0 // indirect

@@ -2,11 +2,13 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    target-branch: "dev"
     schedule:
       interval: weekly
 
   - package-ecosystem: gomod
     directory: /
+    target-branch: "dev"
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
@@ -16,6 +18,7 @@ updates:
 
   - package-ecosystem: gomod
     directory: /desktop
+    target-branch: "dev"
     schedule:
       interval: weekly
     open-pull-requests-limit: 5

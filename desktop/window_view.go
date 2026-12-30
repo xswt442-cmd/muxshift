@@ -6,8 +6,10 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unsafe"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/xswt442-cmd/muxshift/core"
 )
@@ -40,84 +42,136 @@ func clock(d time.Duration) string {
 	return fmt.Sprintf("%d:%02d", sec/60, sec%60)
 }
 
-// view builds the window's interface from the state on every frame.
-//
-// The videos sit directly in the column. A video nested in a Box did not get
-// its first picture for a network source in this MyGo build: the player stayed
-// not ready with a black area while its clock ran, and the same address played
-// once the video was a direct child.
-func (a *appState) view(c *ui.Context) {
+// view mounts the window's retained interface once and reacts to signals.
+func (a *appState) view() {
+	c := ui.Current()
+	a.uiCtx = c
 	defer a.signalFrame()
 	if a.closed {
 		return
 	}
-	// P9: the canvas experiment draws the two probe players and nothing else.
-	// Keeping it above the workbench is the point — a picture that never
-	// arrives here cannot be excused by the layout around it.
 	if a.probe != nil {
-		a.probe.view(c)
+		a.probe.view()
 		return
 	}
-	// P15.5: the display-scale walk. A zoom lays the view out in a window 1/z
-	// its size and draws it z times larger, which is what a larger display scale
-	// does to the same window pixels; 0 leaves the scale alone.
-	if a.zoom > 0 {
-		c.SetZoom(a.zoom)
+	ui.Effect(func() {
+		a.uiRev.Get()
+		if a.zoom > 0 {
+			c.SetZoom(a.zoom)
+		}
+		a.detectLocale(c.Locale())
+		a.syncAppearance()
+		c.SetTheme(muxshiftTheme())
+	})
+	sizeReader := c.Size()
+	ui.Effect(func() {
+		sz := sizeReader.Get()
+		a.lastWidth, a.lastHeight = sz.Width, sz.Height
+	})
+	ui.Show(func() bool {
+		a.uiRev.Get()
+		return !a.viewing.editing()
+	}, func() {
+		a.viewingShortcuts()
+		a.viewingView()
+	})
+	ui.Show(func() bool {
+		a.uiRev.Get()
+		return a.viewing.editing()
+	}, func() {
+		a.registerWorkbenchShortcuts(c)
+		a.shell(sizeReader)
+	})
+}
+
+func (a *appState) registerWorkbenchShortcuts(c *ui.Context) {
+	canAct := func() bool {
+		if a.closed || a.probe != nil || !a.viewing.editing() {
+			return false
+		}
+		typing := c.FocusTakesText()
+		if typing && !a.keysTyping {
+			a.typingEdges++
+		}
+		a.keysTyping = typing
+		a.keysSeen++
+		return !typing && !a.addOpen && !a.renameOpen && !a.errorOpen
 	}
-	a.detectLocale(c.Locale())
-	a.syncAppearance()
-	c.SetTheme(muxshiftTheme())
-	// P10: a watching mode draws the picture and its overlay instead of the
-	// workbench. The keys stay available there, because a mode that can only be
-	// left with the mouse is a trap.
-	if !a.viewing.editing() {
-		a.viewingShortcuts(c)
-		a.viewingView(c)
-		return
-	}
-	// P15.4: window shortcuts. They are declared every pass because ui actions
-	// live one frame; each one sends the same command a button would, against
-	// whatever source is selected when the key is pressed.
-	//
-	// P18.1: none of them fire while a text field has the focus. Ctrl+S in the
-	// import box is part of typing, not a request to show a source, and the
-	// page keys would move a person away from the text they are in the middle
-	// of entering.
-	typing := c.FocusTakesText()
-	if typing && !a.keysTyping {
-		a.typingEdges++
-	}
-	a.keysTyping = typing
-	a.keysSeen++
-	if !a.keysTyping && !a.addOpen && !a.renameOpen && !a.errorOpen {
-		c.OnWindowShortcut(ui.Ctrl, ui.KeyS, func() { a.shortcutCommand(commandShow) })
-		c.OnWindowShortcut(ui.Ctrl, ui.KeyH, func() { a.shortcutCommand(commandHear) })
-		c.OnWindowShortcut(ui.Ctrl, ui.KeyR, func() { a.shortcutCommand(commandRetry) })
-		c.OnWindowShortcut(ui.Ctrl, ui.Key1, func() { a.navigateWorkspace(workspaceStage) })
-		c.OnWindowShortcut(ui.Ctrl, ui.Key2, func() { a.navigateWorkspace(workspaceDiagnostics) })
-		c.OnWindowShortcut(ui.Ctrl, ui.Key3, func() { a.navigateToSettings("") })
-		// P10.3: F11 is the standard full-screen key and works from the
-		// workbench too, so a person does not have to find Cinema first.
-		c.OnWindowShortcut(0, ui.KeyF11, func() { a.enterViewing(viewFullscreen, a.windowRef()) })
-		// P12: the arrow keys place the selected picture without a drag, so a
-		// fine adjustment does not depend on the pointer's precision. Shift
-		// takes a larger step; neither key is bound elsewhere in the workbench.
-		c.OnWindowShortcut(0, ui.KeyLeft, func() { a.nudgeSelected(-nudgeStep, 0) })
-		c.OnWindowShortcut(0, ui.KeyRight, func() { a.nudgeSelected(nudgeStep, 0) })
-		c.OnWindowShortcut(0, ui.KeyUp, func() { a.nudgeSelected(0, -nudgeStep) })
-		c.OnWindowShortcut(0, ui.KeyDown, func() { a.nudgeSelected(0, nudgeStep) })
-		c.OnWindowShortcut(ui.Shift, ui.KeyLeft, func() { a.nudgeSelected(-nudgeStepFast, 0) })
-		c.OnWindowShortcut(ui.Shift, ui.KeyRight, func() { a.nudgeSelected(nudgeStepFast, 0) })
-		c.OnWindowShortcut(ui.Shift, ui.KeyUp, func() { a.nudgeSelected(0, -nudgeStepFast) })
-		c.OnWindowShortcut(ui.Shift, ui.KeyDown, func() { a.nudgeSelected(0, nudgeStepFast) })
-	}
-	// P15.1: the workbench. The top bar and the status bar always exist; the
-	// rail, the inspector and the dock fold away by window size, and each can
-	// be switched by hand. The panes sit beside the stage, never on top of it,
-	// so the picture is never covered.
-	width, height := c.Size()
-	a.lastWidth, a.lastHeight = width, height
-	a.shell(c, width, height)
+	ui.Shortcut(ui.Ctrl, ui.KeyS, func() {
+		if canAct() {
+			a.shortcutCommand(commandShow)
+		}
+	})
+	ui.Shortcut(ui.Ctrl, ui.KeyH, func() {
+		if canAct() {
+			a.shortcutCommand(commandHear)
+		}
+	})
+	ui.Shortcut(ui.Ctrl, ui.KeyR, func() {
+		if canAct() {
+			a.shortcutCommand(commandRetry)
+		}
+	})
+	ui.Shortcut(ui.Ctrl, ui.Key1, func() {
+		if canAct() {
+			a.navigateWorkspace(workspaceStage)
+		}
+	})
+	ui.Shortcut(ui.Ctrl, ui.Key2, func() {
+		if canAct() {
+			a.navigateWorkspace(workspaceDiagnostics)
+		}
+	})
+	ui.Shortcut(ui.Ctrl, ui.Key3, func() {
+		if canAct() {
+			a.navigateToSettings("")
+		}
+	})
+	ui.Shortcut(0, ui.KeyF11, func() {
+		if canAct() {
+			a.enterViewing(viewFullscreen, a.windowRef())
+		}
+	})
+	ui.Shortcut(0, ui.KeyLeft, func() {
+		if canAct() {
+			a.nudgeSelected(-nudgeStep, 0)
+		}
+	})
+	ui.Shortcut(0, ui.KeyRight, func() {
+		if canAct() {
+			a.nudgeSelected(nudgeStep, 0)
+		}
+	})
+	ui.Shortcut(0, ui.KeyUp, func() {
+		if canAct() {
+			a.nudgeSelected(0, -nudgeStep)
+		}
+	})
+	ui.Shortcut(0, ui.KeyDown, func() {
+		if canAct() {
+			a.nudgeSelected(0, nudgeStep)
+		}
+	})
+	ui.Shortcut(ui.Shift, ui.KeyLeft, func() {
+		if canAct() {
+			a.nudgeSelected(-nudgeStepFast, 0)
+		}
+	})
+	ui.Shortcut(ui.Shift, ui.KeyRight, func() {
+		if canAct() {
+			a.nudgeSelected(nudgeStepFast, 0)
+		}
+	})
+	ui.Shortcut(ui.Shift, ui.KeyUp, func() {
+		if canAct() {
+			a.nudgeSelected(0, -nudgeStepFast)
+		}
+	})
+	ui.Shortcut(ui.Shift, ui.KeyDown, func() {
+		if canAct() {
+			a.nudgeSelected(0, nudgeStepFast)
+		}
+	})
 }
 
 // stagePictures is the list of sources the stage draws in this frame: the ones
@@ -199,177 +253,209 @@ func (a *appState) setPrimary(id core.SourceID) {
 	a.saveSession()
 }
 
-// stage draws every player in one frame. The scene hides the players it does
-// not show instead of removing their elements: the window stops repainting
-// when a video element is added or removed while it is running.
-//
-// P9: a shown source's picture is placed by its own rect, so two shown sources
-// put two pictures on the stage at once. A single shown source keeps filling
-// the stage exactly as before; the rect path is only entered when the scene
-// shows more than one.
-func (a *appState) stage(c *ui.Context) {
-	stage := ui.Box(c).Fill().Grow(1).Radius(radiusLg).Border(1, colorLine).Background(colorPanel)
-	// The box's own size, from the frame before this one. Absolute children
-	// placed with percentages resolve against a taller containing box than the
-	// one the stage is clipped to, so the arrangement is worked out in pixels.
-	bounds := stage.Bounds()
-	a.stageW, a.stageH = bounds.W, bounds.H
-	a.stageAt = stageBox{X: bounds.X, Y: bounds.Y}
+type videoSlot struct {
+	ptr    uintptr
+	player *ui.VideoPlayer
+}
+
+func equalVideoSlots(a, b []videoSlot) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].ptr != b[i].ptr {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *appState) syncVideoSlots() {
+	if a.videoSlots == nil {
+		return
+	}
+	var slots []videoSlot
+	seen := make(map[uintptr]struct{})
+	add := func(p *ui.VideoPlayer) {
+		if p == nil {
+			return
+		}
+		ptr := uintptr(unsafe.Pointer(p))
+		if _, ok := seen[ptr]; ok {
+			return
+		}
+		seen[ptr] = struct{}{}
+		slots = append(slots, videoSlot{ptr: ptr, player: p})
+	}
+	for _, it := range a.items {
+		if it.player == nil {
+			continue
+		}
+		if it.swap != nil {
+			add(it.swap.player)
+		}
+		if it.previous != nil {
+			add(rawPlayer(it.previous))
+		}
+		if pending := a.pendingSeekPlayer(it); pending != nil {
+			add(rawPlayer(pending))
+		}
+		add(rawPlayer(it.player))
+	}
+	a.videoSlots.Set(slots)
+}
+
+func (a *appState) videoSlotOwner(p *ui.VideoPlayer) (it *item, isPrevious bool) {
+	for _, cand := range a.items {
+		if cand.player == nil {
+			continue
+		}
+		if cand.swap != nil && cand.swap.player == p {
+			return cand, false
+		}
+		if cand.previous != nil && rawPlayer(cand.previous) == p {
+			return cand, true
+		}
+		if pending := a.pendingSeekPlayer(cand); pending != nil && rawPlayer(pending) == p {
+			return cand, false
+		}
+		if rawPlayer(cand.player) == p {
+			return cand, false
+		}
+	}
+	return nil, false
+}
+
+// stage draws every player in one retained box. Players stay mounted in ui.For
+// keyed by pointer identity and update their geometry reactively.
+func (a *appState) stage() {
+	stage := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.Radius(radiusLg), s.BorderWidth(1), s.BorderColor(colorLine), s.Background(colorPanel))
+	stageSize := stage.Size()
+	ui.Effect(func() {
+		sz := stageSize.Get()
+		a.stageW, a.stageH = sz.Width, sz.Height
+	})
 	stage.Children(func() {
-		// The arrangement is read once and used both to draw the pictures and
-		// to draw their frames: a picture and its handles can never disagree
-		// about where it is.
-		geometry := a.stageGeometry()
-		shown := make([]*item, 0, len(geometry))
-		placed := map[*item]slotRect{}
-		for i, spot := range geometry {
-			shown = append(shown, spot.item)
-			placed[spot.item] = slotRect{
-				left:   spot.box.X * 100,
-				top:    spot.box.Y * 100,
-				width:  spot.box.W * 100,
-				height: spot.box.H * 100,
-				z:      i,
-			}
-		}
-		// A source the arrangement cannot hold stays in the tree — removing a
-		// video element while the window runs stops it repainting — but it
-		// draws nothing, and it must not fall back to the whole stage: that
-		// would paint a picture over the ones the layout did place.
-		onStage := map[*item]bool{}
-		for _, it := range shown {
-			onStage[it] = true
-		}
-		// place gives one video element its rectangle. The picture ignores the
-		// pointer so the stage hears the click: a click lands on the element
-		// that draws the video, and the double click asking for full screen is
-		// counted on the stage, not below the picture.
-		place := func(e ui.Element, it *item, p *ui.VideoPlayer) ui.Element {
-			e = e.IgnoreInput(true)
-			if !onStage[it] {
-				// Hiding alone is not enough: the engine composites a video
-				// element on its own and keeps drawing its last frame in the
-				// flow. A source the arrangement cannot hold is moved out of
-				// the stage and shrunk to nothing as well as hidden.
-				return e.Absolute().Left(-4000).Top(-4000).Width(1).Height(1).Hidden(true)
-			}
-			r := placed[it]
-			if bounds.W < 1 || bounds.H < 1 {
-				return e.Absolute().LeftPercent(r.left).TopPercent(r.top).
-					WidthPercent(r.width).HeightPercent(r.height).Fit(ui.Contain).ZIndex(r.z)
-			}
-			if len(shown) <= 1 && a.layout == layoutFocus && !a.manualBox(it.source.ID) {
-				// Contain, not the raw Fill: a picture stretched to the
-				// window's own ratio is not the picture. The stage keeps the
-				// bars at the edges instead.
-				return e.Fill().Fit(ui.Contain)
-			}
-			shapeW, shapeH := 0, 0
-			if p != nil {
-				shapeW, shapeH = p.Size()
-			}
-			px := slotPixels(r, bounds.W, bounds.H, shapeW, shapeH)
-			return e.Absolute().Left(px.left).Top(px.top).
-				Width(px.width).Height(px.height).Fit(ui.Contain).ZIndex(px.z)
-		}
-		for _, it := range a.items {
-			if it.player == nil {
-				continue
-			}
-			// A replacement waiting for its first picture is drawn under the
-			// picture the item already shows, so a viewer sees the old one
-			// until the switch commits and never a black stage.
-			if it.swap != nil {
-				// The replacement follows the source's visibility: a switch of a
-				// source that is not in the scene must not take over the stage
-				// while it is still waiting. The element stays in the tree
-				// either way, because adding and removing video elements while
-				// the window runs stops it repainting.
-				place(ui.Video(c, it.swap.player), it, it.swap.player).Hidden(!it.shown)
-			}
-			if it.previous != nil {
-				place(ui.Video(c, rawPlayer(it.previous)), it, rawPlayer(it.previous))
-			}
-			if pending := a.pendingSeekPlayer(it); pending != nil {
-				// The replacement is drawn for the same reason the swap
-				// candidate is: a player that is never drawn never produces its
-				// first frame, and the transaction waits for one. The source
-				// keeps its old picture until the commit.
-				place(ui.Video(c, rawPlayer(pending)), it, rawPlayer(pending)).Hidden(!it.shown)
-			}
-			place(ui.Video(c, rawPlayer(it.player)), it, rawPlayer(it.player)).Hidden(!it.shown)
-		}
-		// A player that has not produced its first frame draws at a size of its
-		// own — a thumbnail in the middle of its slot. The element has to keep
-		// being drawn or it never produces that frame, so the stage covers it
-		// with a placeholder instead of leaving a stray picture.
-		for _, it := range shown {
-			if it.previous != nil || it.swap != nil || a.pendingSeekPlayer(it) != nil {
-				continue
-			}
-			if p := rawPlayer(it.player); p != nil {
-				if w, h := p.Size(); w > 0 && h > 0 {
+		ui.For(a.videoSlots, func(slot videoSlot) uintptr { return slot.ptr }, func(slot videoSlot) {
+			el := ui.Video(slot.player).Fit(ui.Contain).IgnoreInput(true)
+			el.Hidden(func() bool {
+				a.uiRev.Get()
+				it, isPrev := a.videoSlotOwner(slot.player)
+				if it == nil {
+					return true
+				}
+				if isPrev {
+					return false
+				}
+				return !it.shown
+			})
+			el.Style(s.Dynamic(func() s.Attr {
+				a.uiRev.Get()
+				sz := stageSize.Get()
+				a.stageW, a.stageH = sz.Width, sz.Height
+				it, _ := a.videoSlotOwner(slot.player)
+				geometry := a.stageGeometry()
+				placed := map[*item]slotRect{}
+				shownCount := len(geometry)
+				for i, spot := range geometry {
+					placed[spot.item] = slotRect{
+						left:   spot.box.X * 100,
+						top:    spot.box.Y * 100,
+						width:  spot.box.W * 100,
+						height: spot.box.H * 100,
+						z:      i,
+					}
+				}
+				if it == nil {
+					return s.Of(s.Position(s.Absolute), s.Left(-4000), s.Top(-4000), s.Width(1), s.Height(1))
+				}
+				r, ok := placed[it]
+				if !ok {
+					return s.Of(s.Position(s.Absolute), s.Left(-4000), s.Top(-4000), s.Width(1), s.Height(1))
+				}
+				if sz.Width < 1 || sz.Height < 1 {
+					return s.Of(s.Position(s.Absolute), s.Left(s.Percent(r.left)), s.Top(s.Percent(r.top)), s.Width(s.Percent(r.width)), s.Height(s.Percent(r.height)), s.ZIndex(r.z))
+				}
+				if shownCount <= 1 && a.layout == layoutFocus && !a.manualBox(it.source.ID) {
+					return s.Of(s.Width(s.Fill), s.Height(s.Fill))
+				}
+				shapeW, shapeH := 0, 0
+				if slot.player != nil {
+					shapeW, shapeH = slot.player.Size()
+				}
+				px := slotPixels(r, sz.Width, sz.Height, shapeW, shapeH)
+				return s.Of(s.Position(s.Absolute), s.Left(px.left), s.Top(px.top), s.Width(px.width), s.Height(px.height), s.ZIndex(px.z))
+			}))
+		})
+		ui.Dynamic(func() {
+			a.uiRev.Get()
+			sz := stageSize.Get()
+			geometry := a.stageGeometry()
+			for i, spot := range geometry {
+				it := spot.item
+				if it.previous != nil || it.swap != nil || a.pendingSeekPlayer(it) != nil {
 					continue
 				}
-			}
-			r := placed[it]
-			if bounds.W < 1 || bounds.H < 1 {
-				continue
-			}
-			px := slotPixels(r, bounds.W, bounds.H, 0, 0)
-			ui.Box(c).Absolute().Left(px.left).Top(px.top).
-				Width(px.width).Height(px.height).ZIndex(r.z + 1).
-				Background(colorPanel2).Padding(spaceSm).Children(func() {
-				ui.Text(c, a.tr("waiting for the first picture", "等待第一帧画面")+"\n"+a.name(it)).
-					FontSize(textSmall).TextColor(colorTextDim)
-			})
-		}
-		// The frames and handles only exist while the workbench is editing; a
-		// watching mode has no editable border at all.
-		if a.viewing.editing() {
-			a.stageEditing(c, geometry, bounds.W, bounds.H)
-		}
-		if len(shown) == 0 {
-			// An empty stage asks for the one thing it needs. When the session
-			// already holds sources, opening another one is the wrong offer:
-			// this scene is simply empty, and the console is where a picture
-			// comes from.
-			hasSources := len(a.items) > 0
-			ui.Column(c).Fill().Center().Gap(spaceSm).Children(func() {
-				ui.Text(c, a.tr("No picture yet", "还没有画面")).
-					FontSize(textTitle).TextColor(colorText)
-				if hasSources {
-					ui.Text(c, a.tr("Show a source or add an existing source from the console.",
-						"可在控制台显示来源，或添加已有来源。")).
-						FontSize(textSmall).TextColor(colorDim)
-					if ui.Button(c.Key("empty-console"), a.tr("Show the sources", "显示来源")).Height(26).
-						Padding(0, spaceMd).Background(colorAccent).TextColor(colorAccentText).Clicked() {
-						a.showSourcesPanel()
+				if p := rawPlayer(it.player); p != nil {
+					if w, h := p.Size(); w > 0 && h > 0 {
+						continue
 					}
-					return
 				}
-				ui.Text(c, a.tr("Drop in a file, or paste an address that plays.",
-					"打开一个文件，或粘贴一个能播放的地址。")).
-					FontSize(textSmall).TextColor(colorDim)
-				ui.Row(c).Gap(spaceSm).Padding(0, spaceSm).Children(func() {
-					if ui.Button(c.Key("empty-open"), a.tr("Open a file\u2026", "打开文件\u2026")).
-						Height(a.controlHeight()).Padding(0, spaceMd).
-						Background(colorAccent).TextColor(colorAccentText).Clicked() {
-						a.startFilePick()
-					}
-					if ui.Button(c.Key("empty-address"), a.tr("Add an address\u2026", "添加地址\u2026")).
-						Height(a.controlHeight()).Padding(0, spaceMd).Clicked() {
-						a.openAddSource()
-					}
+				if sz.Width < 1 || sz.Height < 1 {
+					continue
+				}
+				r := slotRect{
+					left:   spot.box.X * 100,
+					top:    spot.box.Y * 100,
+					width:  spot.box.W * 100,
+					height: spot.box.H * 100,
+					z:      i,
+				}
+				px := slotPixels(r, sz.Width, sz.Height, 0, 0)
+				ui.Box().Style(s.Position(s.Absolute), s.Left(px.left), s.Top(px.top), s.Width(px.width), s.Height(px.height), s.ZIndex(r.z+1), s.Background(colorPanel2), s.Padding(spaceSm)).Children(func() {
+					ui.Text(a.tr("waiting for the first picture", "等待第一帧画面")+"\n"+a.name(it)).
+						Style(s.FontSize(textSmall), s.TextColor(colorTextDim))
 				})
-			})
+			}
+			if a.viewing.editing() {
+				a.stageEditing(geometry, sz.Width, sz.Height)
+			}
+			if len(geometry) == 0 {
+				hasSources := len(a.items) > 0
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(spaceSm)).Children(func() {
+					ui.Text(a.tr("No picture yet", "还没有画面")).
+						Style(s.FontSize(textTitle), s.TextColor(colorText))
+					if hasSources {
+						ui.Text(a.tr("Show a source or add an existing source from the console.",
+							"可在控制台显示来源，或添加已有来源。")).
+							Style(s.FontSize(textSmall), s.TextColor(colorDim))
+						ui.Button(a.tr("Show the sources", "显示来源")).Key("empty-console").Style(s.Height(26), s.Padding(0, spaceMd), s.Background(colorAccent), s.TextColor(colorAccentText)).OnClick(func() {
+							a.showSourcesPanel()
+						})
+						return
+					}
+					ui.Text(a.tr("Drop in a file, or paste an address that plays.",
+						"打开一个文件，或粘贴一个能播放的地址。")).
+						Style(s.FontSize(textSmall), s.TextColor(colorDim))
+					ui.Row().Style(s.Gap(spaceSm), s.Padding(0, spaceSm)).Children(func() {
+						ui.Button(a.tr("Open a file\u2026", "打开文件\u2026")).Key("empty-open").
+							Style(s.Height(a.controlHeight()), s.Padding(0, spaceMd), s.Background(colorAccent), s.TextColor(colorAccentText)).OnClick(func() {
+							a.startFilePick()
+						})
+						ui.Button(a.tr("Add an address\u2026", "添加地址\u2026")).Key("empty-address").
+							Style(s.Height(a.controlHeight()), s.Padding(0, spaceMd)).OnClick(func() {
+							a.openAddSource()
+						})
+					})
+				})
+			}
+		})
+	})
+	stage.OnPointer(func(e ui.PointerEvent) {
+		if e.Kind == ui.PointerPress && e.Clicks == 2 && a.viewing.editing() {
+			a.enterViewing(viewFullscreen, a.windowRef())
 		}
 	})
-	// A double click on the picture is the third way into full screen, and it
-	// has to work from the workbench too, not only from a watching mode.
-	if stage.DoubleClicked() && a.viewing.editing() {
-		a.enterViewing(viewFullscreen, a.windowRef())
-	}
 }
 
 // selectVideo shows a source's picture and makes the inspector follow it.

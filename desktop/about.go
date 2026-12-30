@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/xswt442-cmd/muxshift/desktop/internal/version"
 	"github.com/xswt442-cmd/muxshift/desktop/internal/win"
@@ -265,7 +266,8 @@ func isNumericIdentifier(value string) bool {
 	return true
 }
 
-func (a *appState) aboutPage(c *ui.Context) {
+func (a *appState) aboutPage() {
+	c := ui.Current()
 	osName, memory := win.SystemInfo()
 	memoryLine := a.tr("Unavailable", "不可用")
 	if memory > 0 {
@@ -283,41 +285,41 @@ func (a *appState) aboutPage(c *ui.Context) {
 		{a.tr("Settings file", "设置文件"), a.settingsPath},
 	}
 	for _, row := range rows {
-		ui.Row(c).WidthPercent(100).Gap(spaceMd).Children(func() {
-			ui.Text(c, row.label).Width(150).FontSize(textMicro).TextColor(colorDim)
-			ui.Text(c, row.value).FontSize(textSmall).TextColor(colorText).Wrap()
+		ui.Row().Style(s.Width(s.Percent(100)), s.Gap(spaceMd)).Children(func() {
+			ui.Text(row.label).Style(s.Width(150), s.FontSize(textMicro), s.TextColor(colorDim))
+			ui.Text(row.value).Style(s.FontSize(textSmall), s.TextColor(colorText))
 		})
 	}
-	ui.Box(c).WidthPercent(100).Height(1).Background(colorLineSoft)
-	a.extensionBlock(c)
-	ui.Box(c).WidthPercent(100).Height(1).Background(colorLineSoft)
+	ui.Box().Style(s.Width(s.Percent(100)), s.Height(1), s.Background(colorLineSoft))
+	a.extensionBlock()
+	ui.Box().Style(s.Width(s.Percent(100)), s.Height(1), s.Background(colorLineSoft))
 	view := a.updateSnapshot()
 	comparison, comparisonErr := compareVersions(version.BuildVersion, view.latest)
-	ui.Row(c).Gap(spaceSm).AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(s.Gap(spaceSm), s.Align(s.Center)).Children(func() {
 		label := a.tr("Check for updates", "检查更新")
 		if view.busy {
 			label = a.tr("Checking…", "检查中…")
 		}
-		a.secondaryButton(c, "about-update", label, 0, !view.busy, func() {
+		a.secondaryButton("about-update", label, 0, !view.busy, func() {
 			a.checkForUpdates()
 		})
 		switch {
 		case view.err != "":
-			ui.Text(c, a.tr("Update check failed: ", "检查更新失败：")+view.err).FontSize(textSmall).TextColor(colorBad).Wrap()
+			ui.Text(a.tr("Update check failed: ", "检查更新失败：")+view.err).Style(s.FontSize(textSmall), s.TextColor(colorBad))
 		case !view.checked:
-			ui.Text(c, a.tr("Not checked yet.", "还没有检查。")).FontSize(textSmall).TextColor(colorTextDim)
+			ui.Text(a.tr("Not checked yet.", "还没有检查。")).Style(s.FontSize(textSmall), s.TextColor(colorTextDim))
 		case comparisonErr != nil:
-			ui.Text(c, a.tr("The published version could not be compared.", "无法比较已发布版本。")).FontSize(textSmall).TextColor(colorBad).Wrap()
+			ui.Text(a.tr("The published version could not be compared.", "无法比较已发布版本。")).Style(s.FontSize(textSmall), s.TextColor(colorBad))
 		case comparison == 0:
-			ui.Text(c, a.tr("This is the latest release.", "已经是最新版本。")).FontSize(textSmall).TextColor(colorGood)
+			ui.Text(a.tr("This is the latest release.", "已经是最新版本。")).Style(s.FontSize(textSmall), s.TextColor(colorGood))
 		case comparison < 0:
-			ui.Text(c, a.tr("Update available: ", "有可用更新：")+view.latest).FontSize(textSmall).TextColor(colorText)
+			ui.Text(a.tr("Update available: ", "有可用更新：")+view.latest).Style(s.FontSize(textSmall), s.TextColor(colorText))
 		default:
-			ui.Text(c, a.tr("This build is newer than the latest release.", "当前版本高于已发布版本。")).FontSize(textSmall).TextColor(colorGood)
+			ui.Text(a.tr("This build is newer than the latest release.", "当前版本高于已发布版本。")).Style(s.FontSize(textSmall), s.TextColor(colorGood))
 		}
 	})
 	if view.url != "" && comparisonErr == nil && comparison < 0 {
-		a.secondaryButton(c, "about-open-release", a.tr("Open release page", "打开发布页"), 180, true, func() {
+		a.secondaryButton("about-open-release", a.tr("Open release page", "打开发布页"), 180, true, func() {
 			a.openReleasePage(view.url, c.OpenURLThen)
 		})
 	}
@@ -351,29 +353,29 @@ func versionsEqual(a, b string) bool {
 // release put the extension in, a button that opens it, and the loading steps.
 // Loading an unpacked extension is a browser action, so the block shows the
 // path and the steps rather than a button that would claim to install it.
-func (a *appState) extensionBlock(c *ui.Context) {
-	ui.Text(c, a.tr("Browser extension", "浏览器扩展")).FontSize(textSmall).FontWeight(500).TextColor(colorText)
+func (a *appState) extensionBlock() {
+	ui.Text(a.tr("Browser extension", "浏览器扩展")).Style(s.FontSize(textSmall), s.FontWeight(500), s.TextColor(colorText))
 	dir, err := a.extensionFolder()
 	if err != nil {
-		ui.Text(c, err.Error()).FontSize(textSmall).TextColor(colorBad).Wrap()
-		ui.Text(c, a.tr("a release ships the extension beside muxshift.exe; this build has none",
+		ui.Text(err.Error()).Style(s.FontSize(textSmall), s.TextColor(colorBad))
+		ui.Text(a.tr("a release ships the extension beside muxshift.exe; this build has none",
 			"正式发布包会把扩展放在 muxshift.exe 旁边；这个构建没有")).
-			FontSize(textMicro).TextColor(colorTextDim).Wrap()
+			Style(s.FontSize(textMicro), s.TextColor(colorTextDim))
 		return
 	}
-	ui.Row(c).WidthPercent(100).Gap(spaceMd).Children(func() {
-		ui.Text(c, a.tr("Folder", "目录")).Width(150).FontSize(textMicro).TextColor(colorDim)
-		ui.Text(c, dir).FontSize(textSmall).TextColor(colorText).Wrap()
+	ui.Row().Style(s.Width(s.Percent(100)), s.Gap(spaceMd)).Children(func() {
+		ui.Text(a.tr("Folder", "目录")).Style(s.Width(150), s.FontSize(textMicro), s.TextColor(colorDim))
+		ui.Text(dir).Style(s.FontSize(textSmall), s.TextColor(colorText))
 	})
-	ui.Row(c).Gap(spaceSm).AlignItems(ui.Center).Children(func() {
-		if ui.Button(c.Key("about-open-extension"), a.tr("Open the folder", "打开目录")).Height(30).Clicked() {
+	ui.Row().Style(s.Gap(spaceSm), s.Align(s.Center)).Children(func() {
+		ui.Button(a.tr("Open the folder", "打开目录")).Key("about-open-extension").Style(s.Height(30)).OnClick(func() {
 			a.report(a.runCommand(command{Kind: commandOpenExtension}))
-		}
-		ui.Text(c, a.tr("load it unpacked: edge://extensions or chrome://extensions → developer mode → Load unpacked",
+		})
+		ui.Text(a.tr("load it unpacked: edge://extensions or chrome://extensions → developer mode → Load unpacked",
 			"加载：edge://extensions 或 chrome://extensions → 开发人员模式 → 加载解压缩的扩展")).
-			FontSize(textMicro).TextColor(colorTextDim).Wrap()
+			Style(s.FontSize(textMicro), s.TextColor(colorTextDim))
 	})
-	ui.Text(c, a.tr("pair once on Diagnostics; the pairing ends when this window closes",
+	ui.Text(a.tr("pair once on Diagnostics; the pairing ends when this window closes",
 		"在诊断页配对一次；窗口关闭后失效")).
-		FontSize(textMicro).TextColor(colorTextDim).Wrap()
+		Style(s.FontSize(textMicro), s.TextColor(colorTextDim))
 }

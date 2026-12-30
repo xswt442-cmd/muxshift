@@ -562,7 +562,7 @@ func TestLandUnavailableRetryKeepsSourceOnLateDecodeFailure(t *testing.T) {
 	it.persistentID = "camera"
 	app.retryScene = scene
 	app.openPlayerForImport = func(string) (*ui.VideoPlayer, error) {
-		return &ui.VideoPlayer{}, nil
+		return ui.NewVideoPlayer(&lifecycleDecoder{closed: make(chan struct{})})
 	}
 	uri := filepath.Join(t.TempDir(), "replacement.mp4")
 	app.landUnavailableRetry(0, it.persistentID, uri, importPlan{uri: uri, mode: importDirect}, nil)

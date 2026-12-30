@@ -7,14 +7,13 @@ import (
 	"log"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 )
 
 type Panel struct{}
 
 type canvasProbe struct{}
 
-func (*canvasProbe) view(*ui.Context) {}
+func (*canvasProbe) view() {}
 
 func logf(scope, format string, args ...any) {
 	log.Printf(scope+": "+format, args...)

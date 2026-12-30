@@ -140,6 +140,7 @@ func (a *appState) retireMediaOnMain(handles []pendingClose, keep *ui.VideoPlaye
 		}
 	})
 	a.invalidate()
+	a.ensureLifecyclePump()
 }
 
 func (a *appState) readyOutputPlayer() bool {
@@ -189,6 +190,50 @@ func (a *appState) queueMediaCloseOnMain(handles []pendingClose, after func()) {
 	}
 	a.mediaCloseQueue[len(a.mediaCloseQueue)-1].after = after
 	a.invalidate()
+	a.ensureLifecyclePump()
+}
+
+// ensureLifecyclePump drives signalFrame on a 16ms tick while retirement or
+// close queues are non-empty, since retained-mode views do not re-run on
+// invalidate.
+func (a *appState) ensureLifecyclePump() {
+	if a.window == nil || a.lifecyclePumpRunning {
+		return
+	}
+	if len(a.retiring) == 0 && len(a.mediaCloseQueue) == 0 {
+		return
+	}
+	a.lifecyclePumpRunning = true
+	stop := a.closeDone
+	window := a.window
+	a.closeWait.Go(func() {
+		ticker := time.NewTicker(16 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+			}
+			done := make(chan bool, 1)
+			window.Update(func() {
+				a.signalFrame()
+				empty := len(a.retiring) == 0 && len(a.mediaCloseQueue) == 0
+				if empty {
+					a.lifecyclePumpRunning = false
+				}
+				done <- empty
+			})
+			select {
+			case <-stop:
+				return
+			case empty := <-done:
+				if empty {
+					return
+				}
+			}
+		}
+	})
 }
 
 // MyGo closes native players on the UI thread. Post one close after a frame

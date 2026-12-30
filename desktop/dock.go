@@ -5,9 +5,8 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/layout"
-	"github.com/lobehub/lobe-mygo/pkg/lucide"
 )
 
 // The console under the picture is a set of panels that sit side by side, the
@@ -73,9 +72,9 @@ func (a *appState) pictureRequested(it *item) bool {
 
 func (a *appState) eyeIcon(it *item) *ui.SVG {
 	if a.pictureRequested(it) {
-		return lucide.Eye()
+		return iconEye()
 	}
-	return lucide.EyeOff()
+	return iconEyeOff()
 }
 
 func (a *appState) eyeTip(it *item) string {
@@ -85,7 +84,7 @@ func (a *appState) eyeTip(it *item) string {
 	return a.tr("Show picture", "放上舞台")
 }
 
-func (a *appState) eyeTint(it *item) ui.Color {
+func (a *appState) eyeTint(it *item) s.Color {
 	if a.pictureRequested(it) {
 		return colorTextDim
 	}
@@ -112,39 +111,45 @@ func (a *appState) rowFacts(it *item) string {
 	return strings.Join(parts, " · ")
 }
 
-func (a *appState) dockArea(c *ui.Context) {
+func (a *appState) dockArea(sizeReader ui.Reader[ui.Size]) {
 	if a.dockHidden == nil {
 		a.dockHidden = make(map[string]bool)
 	}
-	layout.DraggablePanel(c, &a.dockHeight, &a.dockUp, layout.DraggablePanelProps{
-		Placement:         layout.Bottom,
-		MinSize:           140,
-		MaxSize:           520,
-		CollapseThreshold: 110,
+	draggableBottomPanel(a.dockHeightSig, a.dockUpSig, bottomPanelOptions{
+		minSize:           140,
+		maxSize:           520,
+		collapseThreshold: 110,
+		onChange: func(h float32, open bool) {
+			a.dockHeight = h
+			a.dockUp = open
+		},
 	}, func() {
-		a.dockBody(c)
+		ui.Dynamic(func() {
+			a.uiRev.Get()
+			_ = sizeReader.Get()
+			a.dockBody()
+		})
 	})
 }
 
-func (a *appState) dockBody(c *ui.Context) {
+func (a *appState) dockBody() {
 	fold := func() {
 		a.closeMediaMenus()
 		a.dockUp = false
 		a.invalidate()
 	}
-	ui.Column(c).Fill().WidthPercent(100).Background(colorBg).Children(func() {
+	ui.Column().Style(s.Width(s.Percent(100)), s.Height(s.Fill), s.Background(colorBg)).Children(func() {
 		if normalizeConsoleLayout(a.settings.ConsoleLayout) == consoleRows {
 			// The row layout is the setting's alternative to the panels: the
 			// same sources with their level, stack place and offset on one line
 			// each, instead of three separate panels.
-			ui.Row(c).WidthPercent(100).Height(30).Padding(spaceSm, spaceXs).Gap(spaceXs).
-				AlignItems(ui.Center).Children(func() {
-				ui.Text(c, a.tr("Console", "控制台")).FontSize(textMicro).TextColor(colorDim)
-				ui.Box(c).Grow(1)
-				a.iconButtonSized(c, "dock-fold", lucide.ChevronDown(), a.tr("fold the console", "收起控制台"), 24, colorTextDim, false, fold)
+			ui.Row().Style(s.Width(s.Percent(100)), s.Height(30), s.Padding(spaceSm, spaceXs), s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
+				ui.Text(a.tr("Console", "控制台")).Style(s.FontSize(textMicro), s.TextColor(colorDim))
+				ui.Box().Style(s.Grow(1))
+				a.iconButtonSized("dock-fold", iconChevronDown(), a.tr("fold the console", "收起控制台"), 24, colorTextDim, false, fold)
 			})
-			ui.Box(c).WidthPercent(100).Height(1).Background(colorLine)
-			ui.Scroll(c).WidthPercent(100).Grow(1).Children(func() { a.dockRowsBody(c) })
+			ui.Box().Style(s.Width(s.Percent(100)), s.Height(1), s.Background(colorLine))
+			ui.ScrollView().Style(s.Width(s.Percent(100)), s.Grow(1)).Children(func() { a.dockRowsBody() })
 			return
 		}
 		if a.narrowDock() {
@@ -159,61 +164,62 @@ func (a *appState) dockBody(c *ui.Context) {
 				ids = append(ids, id)
 				labels = append(labels, a.dockTitle(id))
 			}
-			ui.Row(c).WidthPercent(100).Height(34).Padding(spaceSm, spaceXs).Gap(spaceXs).
-				AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Width(s.Percent(100)), s.Height(34), s.Padding(spaceSm, spaceXs), s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
 				if len(ids) == 0 {
-					ui.Text(c, a.tr("Every panel is hidden.", "所有面板都被隐藏了。")).
-						FontSize(textCaption).TextColor(colorDim)
-					ui.Box(c).Grow(1)
+					ui.Text(a.tr("Every panel is hidden.", "所有面板都被隐藏了。")).
+						Style(s.FontSize(textCaption), s.TextColor(colorDim))
+					ui.Box().Style(s.Grow(1))
 				} else {
 					if a.dockTab < 0 || a.dockTab >= len(ids) {
 						a.dockTab = 0
 					}
-					track := a.segmentTrack(c)
+					track := a.segmentTrack()
 					track.Children(func() {
 						for i, label := range labels {
 							idx := i
-							a.segmentedOption(c, "dock-tab-"+ids[idx], label, a.dockTab == idx, false, func() {
+							a.segmentedOption("dock-tab-"+ids[idx], label, a.dockTab == idx, false, func() {
 								if a.dockTab != idx {
 									a.closeMediaMenus()
 								}
 								a.dockTab = idx
+								a.invalidate()
 							})
 						}
 					})
-					ui.Box(c).Grow(1)
+					ui.Box().Style(s.Grow(1))
 				}
-				a.iconButtonSized(c, "dock-fold", lucide.ChevronDown(), a.tr("fold the console", "收起控制台"), 24, colorTextDim, false, fold)
+				a.iconButtonSized("dock-fold", iconChevronDown(), a.tr("fold the console", "收起控制台"), 24, colorTextDim, false, fold)
 			})
 			if len(ids) == 0 {
 				return
 			}
-			ui.Row(c).WidthPercent(100).Grow(1).AlignItems(ui.Stretch).Children(func() {
-				a.dockPanel(c, ids[a.dockTab])
+			ui.Row().Style(s.Width(s.Percent(100)), s.Grow(1), s.Align(s.Stretch)).Children(func() {
+				a.dockPanel(ids[a.dockTab])
 			})
 			return
 		}
-		ui.Row(c).WidthPercent(100).Height(30).Padding(0, spaceSm).Gap(spaceXs).
-			AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.tr("Console", "控制台")).FontSize(textMicro).TextColor(colorDim)
-			ui.Box(c).Grow(1)
-			track := a.segmentTrack(c)
+		ui.Row().Style(s.Width(s.Percent(100)), s.Height(30), s.Padding(0, spaceSm), s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
+			ui.Text(a.tr("Console", "控制台")).Style(s.FontSize(textMicro), s.TextColor(colorDim))
+			ui.Box().Style(s.Grow(1))
+			track := a.segmentTrack()
 			track.Children(func() {
 				for _, id := range dockOrder {
-					a.segmentedOption(c, "dock-toggle-"+id, a.dockTitle(id), a.dockShown(id), false, func() {
+					a.segmentedOption("dock-toggle-"+id, a.dockTitle(id), a.dockShown(id), false, func() {
 						a.toggleDockPanel(id)
 					})
 				}
 			})
-			a.iconButtonSized(c, "dock-fold", lucide.ChevronDown(),
+			a.iconButtonSized("dock-fold", iconChevronDown(),
 				a.tr("fold the console", "收起控制台"), 24, colorTextDim, false, fold)
 		})
-		ui.Box(c).WidthPercent(100).Height(1).Background(colorLine)
-		row := ui.Row(c).WidthPercent(100).Grow(1).AlignItems(ui.Stretch)
-		rowWidth := row.Bounds().W
-		if rowWidth > 0 {
-			a.dockW = rowWidth
-		}
+		ui.Box().Style(s.Width(s.Percent(100)), s.Height(1), s.Background(colorLine))
+		row := ui.Row().Style(s.Width(s.Percent(100)), s.Grow(1), s.Align(s.Stretch))
+		rowSize := row.Size()
+		ui.Effect(func() {
+			if w := rowSize.Get().Width; w > 0 {
+				a.dockW = w
+			}
+		})
 		row.Children(func() {
 			shown := make([]string, 0, len(dockOrder))
 			for _, id := range dockOrder {
@@ -222,18 +228,18 @@ func (a *appState) dockBody(c *ui.Context) {
 				}
 			}
 			if len(shown) == 0 {
-				ui.Text(c, a.tr("Every panel is hidden.", "所有面板都被隐藏了。")).
-					FontSize(textCaption).TextColor(colorDim).Padding(spaceSm, spaceSm)
+				ui.Text(a.tr("Every panel is hidden.", "所有面板都被隐藏了。")).
+					Style(s.FontSize(textCaption), s.TextColor(colorDim), s.Padding(spaceSm, spaceSm))
 				return
 			}
 			a.normalizeDockWidths(shown)
 			first := true
 			for i, id := range shown {
 				if !first {
-					a.dockSplitter(c, shown[i-1], id)
+					a.dockSplitter(shown[i-1], id)
 				}
 				first = false
-				a.dockPanel(c, id)
+				a.dockPanel(id)
 			}
 		})
 	})
@@ -241,7 +247,7 @@ func (a *appState) dockBody(c *ui.Context) {
 
 // dockPanel is one panel: a sticky title and a body that scrolls. Panels keep
 // the share the person gave them by dragging the divider beside them.
-func (a *appState) dockPanel(c *ui.Context, id string) {
+func (a *appState) dockPanel(id string) {
 	share := a.dockWidths[id]
 	if share <= 0 {
 		share = 1 / float32(len(dockOrder))
@@ -257,37 +263,32 @@ func (a *appState) dockPanel(c *ui.Context, id string) {
 	if id == dockSync {
 		result = a.alignmentRowResult()
 	}
-	ui.Box(c).WidthPercent(widthPercent).MinWidth(120).HeightPercent(100).Padding(spaceSm, spaceSm).
+	ui.Box().Style(s.Width(s.Percent(widthPercent)), s.MinWidth(120), s.Height(s.Percent(100)), s.Padding(spaceSm, spaceSm)).
 		Children(func() {
-			ui.Column(c).WidthPercent(100).Grow(1).Padding(spaceMd, spaceMd, spaceSm, spaceMd).Gap(spaceXs).
-				Radius(radiusCard).Background(colorPanel).Border(1, colorLineSoft).
-				Shadow(0, 2, 8, 0, shadowCard).Children(func() {
-				ui.Row(c).WidthPercent(100).Height(22).Gap(spaceXs).
-					AlignItems(ui.Center).Children(func() {
-					a.sectionTitle(c, a.dockTitle(id))
-					ui.Box(c).Grow(1)
+			ui.Column().Style(s.Width(s.Percent(100)), s.Grow(1), s.Padding(spaceMd, spaceMd, spaceSm, spaceMd), s.Gap(spaceXs), s.Radius(radiusCard), s.Background(colorPanel), s.BorderWidth(1), s.BorderColor(colorLineSoft), s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 8, Spread: 0, Color: shadowCard})).Children(func() {
+				ui.Row().Style(s.Width(s.Percent(100)), s.Height(22), s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
+					a.sectionTitle(a.dockTitle(id))
+					ui.Box().Style(s.Grow(1))
 					if result.Text != "" {
 						target := a.find(result.Target)
 						name := syncSourceLabel(a.indexOf(target), target)
-						ui.Text(c.Key("sync-result-target"), name).FontSize(textMicro).TextColor(colorTextDim).
-							MinWidth(0).SingleLine().Tooltip(name)
+						ui.Text(name).Key("sync-result-target").Style(s.FontSize(textMicro), s.TextColor(colorTextDim), s.MinWidth(0), s.SingleLine(true)).Tooltip(name)
 					}
 				})
-				ui.Box(c).WidthPercent(100).Height(1).Background(colorLineSoft)
+				ui.Box().Style(s.Width(s.Percent(100)), s.Height(1), s.Background(colorLineSoft))
 				// Keep feedback outside the scroll area and give it the full width.
 				if result.Text != "" {
-					ui.Text(c.Key("sync-result"), result.Text).WidthPercent(100).Shrink(0).
-						FontSize(textSmall).TextColor(colorText).Wrap()
+					ui.Text(result.Text).Key("sync-result").Style(s.Width(s.Percent(100)), s.NoShrink(true), s.FontSize(textSmall), s.TextColor(colorText))
 				}
-				ui.Scroll(c.Key("dock-panel-scroll-" + id)).WidthPercent(100).Grow(1).MinHeight(0).Children(func() {
-					ui.Column(c).WidthPercent(100).Gap(spaceXs).Children(func() {
+				ui.ScrollView().Key("dock-panel-scroll-"+id).Style(s.Width(s.Percent(100)), s.Grow(1), s.MinHeight(0)).Children(func() {
+					ui.Column().Style(s.Width(s.Percent(100)), s.Gap(spaceXs)).Children(func() {
 						switch id {
 						case dockSources:
-							a.dockSourcesBody(c)
+							a.dockSourcesBody()
 						case dockMixer:
-							a.dockMixerBody(c)
+							a.dockMixerBody()
 						default:
-							a.dockSyncBody(c)
+							a.dockSyncBody()
 						}
 					})
 				})
@@ -318,62 +319,76 @@ func (a *appState) normalizeDockWidths(ids []string) {
 
 // dockSplitter is the 8px seam between two panels. Dragging it moves width from
 // one neighbour to the other; both keep at least 12% so neither can vanish.
-func (a *appState) dockSplitter(c *ui.Context, left, right string) {
-	ui.Box(c).Width(8).HeightPercent(100).Children(func() {
-		seam := ui.Box(c).WidthPercent(100).HeightPercent(100).Background(colorBg).
+func (a *appState) dockSplitter(left, right string) {
+	ui.Box().Style(s.Width(8), s.Height(s.Percent(100))).Children(func() {
+		seam := ui.Box().Style(s.Width(s.Percent(100)), s.Height(s.Percent(100)), s.Background(colorBg), s.Cursor(s.CursorResizeColumn)).
 			Tooltip(a.tr("Drag to resize", "拖动调整宽度"))
 		key := left + "|" + right
-		if dx, _, dragging := seam.Dragged(); dragging && a.dockW > 0 {
-			// Dragged reports the whole travel since the press, so only the part
-			// that is new this frame moves the panels. Without this the widths
-			// would keep running after the pointer stopped.
-			if a.dockSeam == nil {
-				a.dockSeam = make(map[string]float32)
+		var dragging bool
+		var startX float32
+		seam.OnPointer(func(e ui.PointerEvent) {
+			switch e.Kind {
+			case ui.PointerPress:
+				if e.Button == 0 {
+					dragging = true
+					startX = e.Window.X
+					if a.dockSeam == nil {
+						a.dockSeam = make(map[string]float32)
+					}
+					a.dockSeam[key] = 0
+				}
+			case ui.PointerMove:
+				if !dragging || a.dockW <= 0 {
+					return
+				}
+				dx := e.Window.X - startX
+				step := dx - a.dockSeam[key]
+				a.dockSeam[key] = dx
+				delta := step / a.dockW
+				const floor float32 = 0.12
+				if delta != 0 && a.dockWidths[left]-delta >= floor && a.dockWidths[right]+delta >= floor {
+					a.dockWidths[left] -= delta
+					a.dockWidths[right] += delta
+					a.invalidate()
+				}
+			case ui.PointerRelease, ui.PointerCancel:
+				dragging = false
+				delete(a.dockSeam, key)
 			}
-			step := dx - a.dockSeam[key]
-			a.dockSeam[key] = dx
-			delta := step / a.dockW
-			const floor float32 = 0.12
-			if delta != 0 && a.dockWidths[left]-delta >= floor && a.dockWidths[right]+delta >= floor {
-				a.dockWidths[left] -= delta
-				a.dockWidths[right] += delta
-			}
-		} else if !dragging {
-			delete(a.dockSeam, key)
-		}
+		})
 	})
 }
 
-func (a *appState) dockSourcesBody(c *ui.Context) {
+func (a *appState) dockSourcesBody() {
 	placed := make(map[*item]bool)
 	for _, it := range a.stagePictures() {
 		placed[it] = true
 	}
-	ui.Row(c).WidthPercent(100).Height(28).Gap(spaceXs).AlignItems(ui.Center).Children(func() {
-		a.iconButton(c, "dock-src-add", lucide.Plus(), a.tr("add a source", "添加来源"), false,
+	ui.Row().Style(s.Width(s.Percent(100)), s.Height(28), s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
+		a.iconButton("dock-src-add", iconPlus(), a.tr("add a source", "添加来源"), false,
 			a.openAddSource)
-		a.iconButton(c, "dock-src-remove", lucide.Minus(), a.tr("remove from this stage", "从当前舞台移除"), false, func() {
+		a.iconButton("dock-src-remove", iconMinus(), a.tr("remove from this stage", "从当前舞台移除"), false, func() {
 			if it, _, ok := a.selectedSource(); ok {
 				a.unlinkStageMember(it)
 			}
 		})
-		a.iconButton(c, "dock-src-up", lucide.ChevronUp(), a.tr("toward the front", "往前一层"), false, func() {
+		a.iconButton("dock-src-up", iconChevronUp(), a.tr("toward the front", "往前一层"), false, func() {
 			if it := a.find(a.selected); it != nil && it.source.ID != "" && it.shown {
 				a.raiseStage(it.source.ID, false)
 			}
 		})
-		a.iconButton(c, "dock-src-down", lucide.ChevronDown(), a.tr("toward the back", "往后一层"), false, func() {
+		a.iconButton("dock-src-down", iconChevronDown(), a.tr("toward the back", "往后一层"), false, func() {
 			if it := a.find(a.selected); it != nil && it.source.ID != "" && it.shown {
 				a.lowerStage(it.source.ID, false)
 			}
 		})
-		ui.Box(c).Grow(1)
+		ui.Box().Style(s.Grow(1))
 		if it := a.find(a.selected); it != nil && it.source.ID != "" && it.shown {
-			ui.Text(c, a.layerNote(it)).FontSize(textMicro).TextColor(colorDim).SingleLine()
+			ui.Text(a.layerNote(it)).Style(s.FontSize(textMicro), s.TextColor(colorDim), s.SingleLine(true))
 		}
 	})
-	a.importFailureNotice(c)
-	a.stageCatalog(c)
+	a.importFailureNotice()
+	a.stageCatalog()
 	memberCount := 0
 	for i, it := range a.items {
 		if !a.isStageMember(it) {
@@ -381,18 +396,18 @@ func (a *appState) dockSourcesBody(c *ui.Context) {
 		}
 		memberCount++
 		row := it
-		ui.Row(c).WidthPercent(100).Gap(spaceXs).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() { a.sourceEntry(c, row, i, true, placed) })
-			a.iconButton(c, "dock-unlink-"+string(itemKey(row)), lucide.X(),
+		ui.Row().Style(s.Width(s.Percent(100)), s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.sourceEntry(row, i, true, placed) })
+			a.iconButton("dock-unlink-"+string(itemKey(row)), iconX(),
 				a.tr("remove from this stage", "从当前舞台移除"), false, func() {
 					a.unlinkStageMember(row)
 				})
 		})
-		a.stageShareControl(c, row)
-		a.sourceMediaControls(c, row)
+		a.stageShareControl(row)
+		a.sourceMediaControls(row)
 	}
 	if memberCount == 0 {
-		ui.Text(c, a.stageSourcesEmptyText()).FontSize(textCaption).TextColor(colorDim).Wrap()
+		ui.Text(a.stageSourcesEmptyText()).Style(s.FontSize(textCaption), s.TextColor(colorDim))
 	}
 }
 
@@ -405,49 +420,52 @@ func (a *appState) stageSourcesEmptyText() string {
 
 // stageCatalog exposes session sources that are not linked to the active
 // stage. Adding one links the shared source and opens it if the stage needs it.
-func (a *appState) stageCatalog(c *ui.Context) {
-	ui.Column(c).WidthPercent(100).Gap(spaceXs).Children(func() {
+func (a *appState) stageCatalog() {
+	ui.Column().Style(s.Width(s.Percent(100)), s.Gap(spaceXs)).Children(func() {
 		label := a.tr("Shared source catalog", "共享来源目录")
 		if a.stageCatalogOpen {
 			label = a.tr("Hide source catalog", "收起来源目录")
 		}
-		if ui.Button(c.Key("stage-catalog-toggle"), label).Height(26).Clicked() {
+		ui.Button(label).Key("stage-catalog-toggle").Style(s.Height(26)).OnClick(func() {
 			a.stageCatalogOpen = !a.stageCatalogOpen
-		}
+		})
 		if !a.stageCatalogOpen {
 			return
 		}
-		ui.Text(c, a.tr("Sources stay here after you remove them from a stage.", "从舞台移除的来源仍保留在这里。")).
-			FontSize(textMicro).TextColor(colorDim).Wrap()
+		ui.Text(a.tr("Sources stay here after you remove them from a stage.", "从舞台移除的来源仍保留在这里。")).
+			Style(s.FontSize(textMicro), s.TextColor(colorDim))
 		for _, it := range a.items {
 			if it.stageOnly || a.isStageMember(it) {
 				continue
 			}
 			row := it
-			ui.Row(c).WidthPercent(100).Height(28).Gap(spaceXs).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, sourceDisplayName(row)).FontSize(textSmall).TextColor(colorText).Grow(1).MinWidth(0).SingleLine()
-				if ui.Button(c.Key("stage-link-"+string(itemKey(row))), a.tr("Add to this stage", "添加到此舞台")).Height(24).Clicked() {
+			ui.Row().Style(s.Width(s.Percent(100)), s.Height(28), s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
+				ui.Text(sourceDisplayName(row)).Style(s.FontSize(textSmall), s.TextColor(colorText), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+				ui.Button(a.tr("Add to this stage", "添加到此舞台")).Key("stage-link-" + string(itemKey(row))).Style(s.Height(24)).OnClick(func() {
 					a.linkStageMember(row)
 					a.stageCatalogOpen = false
-				}
-				if !a.sourceHasStageMember(row.persistentID) && ui.Button(c.Key("catalog-delete-"+string(itemKey(row))), a.tr("Delete", "删除")).Height(24).Clicked() {
-					a.removeCatalogSource(row)
+					a.invalidate()
+				})
+				if !a.sourceHasStageMember(row.persistentID) {
+					ui.Button(a.tr("Delete", "删除")).Key("catalog-delete-"+string(itemKey(row))).Style(s.Height(24)).OnClick(func() {
+						a.removeCatalogSource(row)
+					})
 				}
 			})
 		}
 	})
 }
 
-func (a *appState) stageShareControl(c *ui.Context, it *item) {
+func (a *appState) stageShareControl(it *item) {
 	if !it.stageOnly || a.selected != itemKey(it) {
 		return
 	}
-	if ui.Button(c.Key("share-source-"+string(itemKey(it))), a.tr("Share source", "共享来源")).Height(24).
-		Tooltip(a.tr("Make this source available in other stages' catalogs", "让其他舞台可以从共享目录添加这一路")).Clicked() {
+	ui.Button(a.tr("Share source", "共享来源")).Key("share-source-" + string(itemKey(it))).Style(s.Height(24)).
+		Tooltip(a.tr("Make this source available in other stages' catalogs", "让其他舞台可以从共享目录添加这一路")).OnClick(func() {
 		it.stageOnly = false
 		a.saveSession()
 		a.invalidate()
-	}
+	})
 }
 
 // syncBadge says, in two words, whether the source shares a clock with the
@@ -497,17 +515,17 @@ func normalizeConsoleLayout(v string) string {
 // dockRowsBody is the same console as one row per source: the row carries the
 // name, the level, the mute, its place in the stack and its offset. It reads
 // exactly the state the panels read; only the arrangement differs.
-func (a *appState) dockRowsBody(c *ui.Context) {
-	a.importFailureNotice(c)
+func (a *appState) dockRowsBody() {
+	a.importFailureNotice()
 	placed := make(map[*item]bool)
 	for _, picture := range a.stagePictures() {
 		placed[picture] = true
 	}
-	ui.Column(c).Fill().WidthPercent(100).Padding(spaceSm, spaceSm).Gap(spaceXs).Children(func() {
-		ui.Row(c).WidthPercent(100).Height(22).Gap(spaceXs).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.tr("Source", "来源")).FontSize(textMicro).TextColor(colorDim).Grow(1).MinWidth(0)
-			ui.Text(c, a.tr("Level", "音量")).FontSize(textMicro).TextColor(colorDim).Width(220)
-			ui.Text(c, a.tr("Offset", "偏移")).FontSize(textMicro).TextColor(colorDim).Width(190)
+	ui.Column().Style(s.Width(s.Percent(100)), s.Height(s.Fill), s.Padding(spaceSm, spaceSm), s.Gap(spaceXs)).Children(func() {
+		ui.Row().Style(s.Width(s.Percent(100)), s.Height(22), s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
+			ui.Text(a.tr("Source", "来源")).Style(s.FontSize(textMicro), s.TextColor(colorDim), s.Grow(1), s.MinWidth(0))
+			ui.Text(a.tr("Level", "音量")).Style(s.FontSize(textMicro), s.TextColor(colorDim), s.Width(220))
+			ui.Text(a.tr("Offset", "偏移")).Style(s.FontSize(textMicro), s.TextColor(colorDim), s.Width(190))
 		})
 		memberCount := 0
 		for i, it := range a.items {
@@ -516,14 +534,11 @@ func (a *appState) dockRowsBody(c *ui.Context) {
 			}
 			memberCount++
 			row, index := it, i
-			ui.Box(c).WidthPercent(100).Height(48).Radius(radiusCard).Background(colorPanel).
-				Border(1, colorLineSoft).Padding(spaceXs, spaceSm).Children(func() {
-				ui.Row(c).WidthPercent(100).HeightPercent(100).Gap(spaceXs).
-					AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Width(6).Height(6).Radius(3).Background(a.sourceDot(row))
-					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-						ui.Text(c, sourceDisplayName(row)).FontSize(textBody).FontWeight(500).
-							TextColor(colorText).MinWidth(0).SingleLine()
+			ui.Box().Style(s.Width(s.Percent(100)), s.Height(48), s.Radius(radiusCard), s.Background(colorPanel), s.BorderWidth(1), s.BorderColor(colorLineSoft), s.Padding(spaceXs, spaceSm)).Children(func() {
+				ui.Row().Style(s.Width(s.Percent(100)), s.Height(s.Percent(100)), s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
+					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(a.sourceDot(row)))
+					ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+						ui.Text(sourceDisplayName(row)).Style(s.FontSize(textBody), s.FontWeight(500), s.TextColor(colorText), s.MinWidth(0), s.SingleLine(true))
 						state := a.tr("Picture hidden", "画面已隐藏")
 						if row.shown {
 							state = a.tr("Picture shown", "画面已显示")
@@ -544,78 +559,79 @@ func (a *appState) dockRowsBody(c *ui.Context) {
 							status += " · "
 						}
 						status += state
-						ui.Text(c, status).FontSize(textMicro).TextColor(colorDim).
-							MinWidth(0).SingleLine().Tooltip(a.localizedMixerLine(row))
+						ui.Text(status).Style(s.FontSize(textMicro), s.TextColor(colorDim), s.MinWidth(0), s.SingleLine(true)).Tooltip(a.localizedMixerLine(row))
 					})
 					key := string(itemKey(row))
 					visibleLabel := a.tr("Hide", "隐藏")
 					if !a.pictureRequested(row) {
 						visibleLabel = a.tr("Show", "显示")
 					}
-					if ui.Button(c.Key("source-visible-"+key), visibleLabel).Height(26).Clicked() {
+					ui.Button(visibleLabel).Key("source-visible-" + key).Style(s.Height(26)).OnClick(func() {
 						a.toggleVideo(index)
-					}
-					if row.shown && ui.Button(c.Key("source-primary-"+key), a.tr("Primary", "主画面")).Height(26).Clicked() {
-						a.runCommand(command{Kind: commandPrimary, Source: itemKey(row)})
+					})
+					if row.shown {
+						ui.Button(a.tr("Primary", "主画面")).Key("source-primary-"+key).Style(s.Height(26)).OnClick(func() {
+							a.runCommand(command{Kind: commandPrimary, Source: itemKey(row)})
+						})
 					}
 					if player := row.outputPlayer(); player != nil {
 						kind, label := commandSourcePause, a.tr("Pause", "暂停")
 						if !player.Playing() {
 							kind, label = commandSourcePlay, a.tr("Play", "播放")
 						}
-						playButton := ui.Button(c.Key("source-play-"+key), label).Height(26)
+						playButton := ui.Button(label).Key("source-play-" + key).Style(s.Height(26))
 						if a.sourceInExplicitGroup(row) {
 							playButton = playButton.Disabled(true).Tooltip(a.tr("Play or pause the whole sync group", "这一路随同步组播放或暂停"))
 						}
-						if playButton.Clicked() {
+						playButton.OnClick(func() {
 							a.runCommand(command{Kind: kind, Source: itemKey(row)})
-						}
+						})
 					} else {
-						ui.Button(c.Key("source-play-"+key), a.tr("Opening", "打开中")).Height(26).Disabled(true)
+						ui.Button(a.tr("Opening", "打开中")).Key("source-play-" + key).Style(s.Height(26)).Disabled(true)
 					}
 					if row.source.ID != "" {
-						a.iconButton(c, "row-up-"+key, lucide.ChevronUp(),
+						a.iconButton("row-up-"+key, iconChevronUp(),
 							a.tr("toward the front", "往前一层"), false, func() {
 								a.raiseStage(row.source.ID, false)
 							})
-						a.iconButton(c, "row-down-"+key, lucide.ChevronDown(),
+						a.iconButton("row-down-"+key, iconChevronDown(),
 							a.tr("toward the back", "往后一层"), false, func() {
 								a.lowerStage(row.source.ID, false)
 							})
 					}
 					if row.audio != "" {
-						ui.Row(c).Width(220).Gap(2).AlignItems(ui.Center).Children(func() {
-							a.mixerActions(c, row, "row-mix")
+						ui.Row().Style(s.Width(220), s.Gap(2), s.Align(s.Center)).Children(func() {
+							a.mixerActions(row, "row-mix")
 							level := a.mixerLevel(row)
-							if a.volumeSlider(c, "row-vol-"+key, &level, 72) {
-								a.runCommand(command{Kind: commandVolume, Source: itemKey(row), Volume: level})
-							}
-							a.numericReadout(c, fmt.Sprintf("%.0f%%", level*100), 38)
+							a.volumeSlider("row-vol-"+key, &level, 72, func(v float64) {
+								a.runCommand(command{Kind: commandVolume, Source: itemKey(row), Volume: v})
+							})
+							a.numericReadout(fmt.Sprintf("%.0f%%", level*100), 38)
 						})
 					}
 					if row.source.ID != "" {
-						ui.Row(c).Width(190).Gap(spaceXs).AlignItems(ui.Center).Children(func() {
-							a.offsetStepper(c, "row-step-"+key, a.entryOf(row).Offset,
+						ui.Row().Style(s.Width(190), s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
+							a.offsetStepper("row-step-"+key, a.entryOf(row).Offset,
 								a.settingsNudge(1), func(delta time.Duration) {
 									a.runCommand(command{Kind: commandNudge, Source: itemKey(row), Delta: delta})
 								})
 							if offset := a.entryOf(row).Offset; offset != 0 {
-								a.iconButton(c, "row-reset-"+key, lucide.RotateCcw(),
+								a.iconButton("row-reset-"+key, iconRotateCcw(),
 									a.tr("Reset offset", "偏移归零"), false, func() {
 										a.report(a.runCommand(command{Kind: commandNudge, Source: itemKey(row), Delta: -offset}))
 									})
 							}
 						})
-						a.quietIconButton(c, "row-rename-"+key, lucide.Pencil(),
+						a.quietIconButton("row-rename-"+key, iconPencil(),
 							a.tr("Rename", "重命名"), colorDim, func() {
 								a.openRenameSource(row.source.ID)
 							})
 					}
-					a.quietIconButton(c, "row-show-"+key, a.eyeIcon(row),
+					a.quietIconButton("row-show-"+key, a.eyeIcon(row),
 						a.eyeTip(row), a.eyeTint(row), func() {
 							a.toggleVideo(index)
 						})
-					a.iconButton(c, "row-unlink-"+string(itemKey(row)), lucide.X(),
+					a.iconButton("row-unlink-"+string(itemKey(row)), iconX(),
 						a.tr("remove from this stage", "从当前舞台移除"), false, func() {
 							a.unlinkStageMember(row)
 						})
@@ -623,43 +639,41 @@ func (a *appState) dockRowsBody(c *ui.Context) {
 			})
 		}
 		if memberCount == 0 {
-			ui.Text(c, a.stageSourcesEmptyText()).FontSize(textCaption).TextColor(colorDim).Padding(spaceSm, spaceSm)
+			ui.Text(a.stageSourcesEmptyText()).Style(s.FontSize(textCaption), s.TextColor(colorDim), s.Padding(spaceSm, spaceSm))
 		}
 		for _, it := range a.items {
 			if a.isStageMember(it) && a.selected == itemKey(it) {
-				a.stageShareControl(c, it)
-				a.sourceMediaControls(c, it)
+				a.stageShareControl(it)
+				a.sourceMediaControls(it)
 				break
 			}
 		}
-		a.stageCatalog(c)
+		a.stageCatalog()
 	})
 }
 
-func (a *appState) dockMixerBody(c *ui.Context) {
-	ui.Row(c).WidthPercent(100).Height(28).Gap(spaceXs).AlignItems(ui.Center).Children(func() {
+func (a *appState) dockMixerBody() {
+	ui.Row().Style(s.Width(s.Percent(100)), s.Height(28), s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
 		mute := a.tr("Mute all", "全部静音")
 		if a.masterMute {
 			mute = a.tr("Unmute all", "取消全部静音")
 		}
-		master := ui.ButtonBase(c.Key("dock-master")).Height(24).Padding(0, spaceSm).
-			Radius(radiusSm).AlignItems(ui.Center)
-		fill, ink := ui.Transparent, colorTextDim
+		baseInk := colorTextDim
 		if a.masterMute {
-			ink = colorWarn
+			baseInk = colorWarn
 		}
-		if master.Pressed() {
-			fill, ink = colorPressed, colorText
-		} else if master.Hovered() {
-			fill, ink = colorHover, colorText
-		}
-		master = master.Background(fill).TextColor(ink)
+		master := ui.ButtonBase().Key("dock-master").Style(
+			s.Height(24), s.Padding(0, spaceSm), s.Radius(radiusSm), s.Align(s.Center),
+			s.Background(s.Transparent), s.TextColor(baseInk),
+			s.Hover(s.Background(colorHover), s.TextColor(colorText)),
+			s.Pressed(s.Background(colorPressed), s.TextColor(colorText)),
+		)
 		master.Children(func() {
-			ui.Text(c, mute).FontSize(textSmall).FontWeight(500).TextColor(ink).SingleLine()
+			ui.Text(mute).Style(s.FontSize(textSmall), s.FontWeight(500), s.SingleLine(true))
 		})
-		if master.Clicked() {
+		master.OnClick(func() {
 			a.runCommand(command{Kind: commandMasterMute})
-		}
+		})
 	})
 	memberCount := 0
 	for _, it := range a.items {
@@ -668,13 +682,12 @@ func (a *appState) dockMixerBody(c *ui.Context) {
 		}
 	}
 	if memberCount == 0 {
-		ui.Text(c, a.tr("Nothing to mix yet.", "还没有可调的声音。")).FontSize(textCaption).
-			TextColor(colorDim).Wrap()
+		ui.Text(a.tr("Nothing to mix yet.", "还没有可调的声音。")).Style(s.FontSize(textCaption), s.TextColor(colorDim))
 		return
 	}
 	for _, it := range a.items {
 		if a.isStageMember(it) {
-			a.mixerChannel(c, it)
+			a.mixerChannel(it)
 		}
 	}
 }
@@ -692,7 +705,7 @@ func syncSourceLabel(index int, it *item) string {
 	return fmt.Sprintf("%d  %s", index+1, sourceDisplayName(it))
 }
 
-func (a *appState) dockSyncBody(c *ui.Context) {
+func (a *appState) dockSyncBody() {
 	memberCount := 0
 	for _, it := range a.items {
 		if a.isStageMember(it) {
@@ -700,27 +713,26 @@ func (a *appState) dockSyncBody(c *ui.Context) {
 		}
 	}
 	if memberCount == 0 {
-		ui.Text(c, a.tr("Nothing to line up yet.", "还没有可对齐的来源。")).FontSize(textCaption).
-			TextColor(colorDim).Wrap()
+		ui.Text(a.tr("Nothing to line up yet.", "还没有可对齐的来源。")).Style(s.FontSize(textCaption), s.TextColor(colorDim))
 		return
 	}
 	reference := a.syncReference()
-	a.rowSurface(c).Padding(spaceXs, spaceSm).Gap(spaceXs).
-		AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, a.tr("Current reference", "当前参考")).FontSize(textMicro).TextColor(colorTextDim)
+	a.rowSurface().Style(s.Padding(spaceXs, spaceSm), s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Text(a.tr("Current reference", "当前参考")).Style(s.FontSize(textMicro), s.TextColor(colorTextDim))
 			name := a.tr("No reference selected", "未选参考来源")
 			if reference != nil {
 				name = sourceDisplayName(reference)
 			}
-			ui.Text(c, name).FontSize(textTitle).FontWeight(600).MinWidth(0).SingleLine().Tooltip(name)
+			ui.Text(name).Style(s.FontSize(textTitle), s.FontWeight(600), s.MinWidth(0), s.SingleLine(true)).Tooltip(name)
 		})
 		if a.syncRef != "" {
-			a.iconButton(c, "sync-ref-clear", lucide.X(),
-				a.tr("Use the first picture as reference", "以第一幅画面为参考"), false, func() {
-					a.invalidateAlignmentRow()
-					a.syncRef = ""
-				})
+				a.iconButton("sync-ref-clear", iconX(),
+					a.tr("Use the first picture as reference", "以第一幅画面为参考"), false, func() {
+						a.invalidateAlignmentRow()
+						a.syncRef = ""
+						a.invalidate()
+					})
 		}
 	})
 	for i, it := range a.items {
@@ -733,47 +745,44 @@ func (a *appState) dockSyncBody(c *ui.Context) {
 		if isRef {
 			edge = colorRowEdge
 		}
-		ui.Column(c).WidthPercent(100).Gap(0).Padding(spaceXs, spaceSm).
-			Background(colorRow).Border(1, edge).Radius(radiusMd).Children(func() {
+		ui.Column().Style(s.Width(s.Percent(100)), s.Gap(0), s.Padding(spaceXs, spaceSm), s.Background(colorRow), s.BorderWidth(1), s.BorderColor(edge), s.Radius(radiusMd)).Children(func() {
 			// The reference is one line: it has no offset to step, and the
 			// second line would only repeat the same word.
-			ui.Row(c).WidthPercent(100).Height(20).Gap(spaceXs).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, syncSourceLabel(i, row)).FontSize(textSmall).FontWeight(400).
-					TextColor(colorText).Grow(1).MinWidth(0).SingleLine().Tooltip(sourceDisplayName(row))
+			ui.Row().Style(s.Width(s.Percent(100)), s.Height(20), s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
+				ui.Text(syncSourceLabel(i, row)).Style(s.FontSize(textSmall), s.FontWeight(400), s.TextColor(colorText), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Tooltip(sourceDisplayName(row))
 				if !isRef && row.source.ID != "" {
-					a.iconButton(c, "sync-ref-"+string(row.source.ID), lucide.Crosshair(),
+					a.iconButton("sync-ref-"+string(row.source.ID), iconCrosshair(),
 						a.tr("Set as reference", "设为参考"), false, func() {
 							a.invalidateAlignmentRow()
 							a.syncRef = row.source.ID
+							a.invalidate()
 						})
 				}
 				if isRef {
-					ui.Text(c, a.tr("reference", "参考")).FontSize(textMicro).
-						TextColor(colorAccent).SingleLine()
+					ui.Text(a.tr("reference", "参考")).Style(s.FontSize(textMicro), s.TextColor(colorAccent), s.SingleLine(true))
 					return
 				}
-				badge := ui.Text(c, a.syncBadge(row)).FontSize(textMicro).SingleLine()
+				badgeColor := colorDim
 				if a.syncAligned(row) {
-					badge = badge.TextColor(colorGood)
-				} else {
-					badge = badge.TextColor(colorDim)
+					badgeColor = colorGood
 				}
+				ui.Text(a.syncBadge(row)).Style(s.FontSize(textMicro), s.SingleLine(true), s.TextColor(badgeColor))
 			})
 			if isRef || row.source.ID == "" {
 				return
 			}
-			ui.Row(c).WidthPercent(100).Height(28).Gap(spaceXs).AlignItems(ui.Center).Children(func() {
-				a.offsetStepper(c, "sync-step-"+string(row.source.ID), a.entryOf(row).Offset,
+			ui.Row().Style(s.Width(s.Percent(100)), s.Height(28), s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
+				a.offsetStepper("sync-step-"+string(row.source.ID), a.entryOf(row).Offset,
 					a.settingsNudge(1), func(delta time.Duration) {
 						a.report(a.runCommand(command{Kind: commandNudge, Source: row.source.ID, Delta: delta}))
 					})
 				if offset := a.entryOf(row).Offset; offset != 0 {
-					a.iconButton(c, "sync-reset-"+string(row.source.ID), lucide.RotateCcw(),
+					a.iconButton("sync-reset-"+string(row.source.ID), iconRotateCcw(),
 						a.tr("Reset offset", "偏移归零"), false, func() {
 							a.report(a.runCommand(command{Kind: commandNudge, Source: row.source.ID, Delta: -offset}))
 						})
 				}
-				a.iconButton(c, "sync-align-"+string(row.source.ID), lucide.ScanSearch(),
+				a.iconButton("sync-align-"+string(row.source.ID), iconScanSearch(),
 					a.tr("Estimate alignment offset", "估算对齐偏移"), false, func() {
 						if reference != nil {
 							if refIndex := a.indexOf(reference); refIndex >= 0 {
@@ -781,7 +790,7 @@ func (a *appState) dockSyncBody(c *ui.Context) {
 							}
 						}
 					})
-				ui.Box(c).Grow(1)
+				ui.Box().Style(s.Grow(1))
 			})
 		})
 	}

@@ -207,7 +207,12 @@ func TestThePlayerStateIsReadOnlyWhileTheGenerationIsOwned(t *testing.T) {
 		t.Fatalf("new app state: %v", err)
 	}
 	app.onMain = func(fn func()) { fn() }
-	it := &item{player: &ui.VideoPlayer{}, generation: 2}
+	player, err := ui.NewVideoPlayer(&lifecycleDecoder{closed: make(chan struct{})})
+	if err != nil {
+		t.Fatalf("new video player: %v", err)
+	}
+	t.Cleanup(player.Close)
+	it := &item{player: player, generation: 2}
 	it.source.ID = "source-1"
 	app.items = append(app.items, it)
 

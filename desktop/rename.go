@@ -7,6 +7,7 @@ package main
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/xswt442-cmd/muxshift/core"
 )
@@ -68,6 +69,12 @@ func (a *appState) openRenameScene(id core.SceneID) {
 	a.renameKind = renameScene
 	a.renameID = string(id)
 	a.renameText = name
+	if a.renameTextSig != nil {
+		a.renameTextSig.Set(name)
+	}
+	if a.renameOpenSig != nil {
+		a.renameOpenSig.Set(true)
+	}
 }
 
 // openRenameSource opens the dialog on one source, starting from its current
@@ -81,6 +88,12 @@ func (a *appState) openRenameSource(id core.SourceID) {
 	a.renameKind = renameSource
 	a.renameID = string(id)
 	a.renameText = name
+	if a.renameTextSig != nil {
+		a.renameTextSig.Set(name)
+	}
+	if a.renameOpenSig != nil {
+		a.renameOpenSig.Set(true)
+	}
 }
 
 // closeRename dismisses the dialog without applying anything.
@@ -89,6 +102,12 @@ func (a *appState) closeRename() {
 	a.renameKind = renameNone
 	a.renameID = ""
 	a.renameText = ""
+	if a.renameTextSig != nil {
+		a.renameTextSig.Set("")
+	}
+	if a.renameOpenSig != nil {
+		a.renameOpenSig.Set(false)
+	}
 }
 
 // refreshItemSource copies a renamed source back into its card, so the list and
@@ -136,52 +155,56 @@ func (a *appState) confirmRename() {
 }
 
 // renameDialog is the modal itself, on the same primitives as addSourceDialog.
-func (a *appState) renameDialog(c *ui.Context) {
-	ui.DialogBase(c, &a.renameOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.55))
-		panel = panel.Background(colorPanel2).Border(1, colorLine).Radius(radiusLg).
-			Padding(spaceXl).Gap(spaceMd).Shadow(0, 20, 48, 0, shadowDialog)
-		panel.Children(func() { a.renamePanel(c) })
+func (a *appState) renameDialog() {
+	ui.DialogBase(a.renameOpenSig, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.55)))
+		panel.Style(
+			s.Background(colorPanel2), s.BorderWidth(1), s.BorderColor(colorLine),
+			s.Radius(radiusLg), s.Padding(spaceXl), s.Gap(spaceMd),
+			s.Shadow(s.BoxShadow{X: 0, Y: 20, Blur: 48, Spread: 0, Color: shadowDialog}),
+		)
+		panel.Children(func() { a.renamePanel() })
 	})
 }
 
 // renamePanel is the dialog's body.
-func (a *appState) renamePanel(c *ui.Context) {
+func (a *appState) renamePanel() {
 	title := a.tr("Rename scene", "重命名场景")
 	if a.renameKind == renameSource {
 		title = a.tr("Rename source", "重命名来源")
 	}
-	submit := func() { a.confirmRename() }
-	ui.Column(c).Gap(spaceSm).MinWidth(360).MaxWidth(420).Children(func() {
-		ui.Text(c, title).FontSize(textTitle).FontWeight(600).TextColor(colorText)
-		field := a.field(c, &a.renameText).WidthPercent(100).
+	submit := func() {
+		a.renameText = a.renameTextSig.Peek()
+		a.confirmRename()
+	}
+	ui.Column().Style(s.Gap(spaceSm), s.MinWidth(360), s.MaxWidth(420)).Children(func() {
+		ui.Text(title).Style(s.FontSize(textTitle), s.FontWeight(600), s.TextColor(colorText))
+		field := a.field(a.renameTextSig).
 			Placeholder(a.tr("leave empty for the automatic name", "留空则使用自动名称")).
-			MaxLength(maxDisplayNameRunes)
-		field.OnTextKey(func(k ui.TextKey) bool {
-			if k.Key != ui.KeyEnter || k.Mods != 0 {
-				return false
+			MaxLength(maxDisplayNameRunes).
+			OnSubmit(submit)
+		field.Style(a.fieldStyle(s.Width(s.Percent(100)))...).
+			OnChange(func() { a.renameText = a.renameTextSig.Peek() })
+		ui.Text(func() string {
+			a.uiRev.Get()
+			if feedback := a.renameFeedback(); feedback != "" {
+				return feedback
 			}
-			submit()
-			return true
-		})
-		feedback := a.renameFeedback()
-		hint := a.tr("Up to 80 characters. Leave empty for the automatic name.",
-			"最多 80 个字符。留空将使用自动名称。")
-		if feedback != "" {
-			hint = feedback
-		}
-		hintColor := colorDim
-		if feedback != "" {
-			hintColor = colorBad
-		}
-		ui.Text(c, hint).
-			FontSize(textMicro).FontWeight(400).TextColor(hintColor)
-		ui.Row(c).Gap(spaceSm).WidthPercent(100).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Grow(1)
-			a.secondaryButton(c, "rename-cancel", a.tr("Cancel", "取消"), 88, true, func() {
+			return a.tr("Up to 80 characters. Leave empty for the automatic name.",
+				"最多 80 个字符。留空将使用自动名称。")
+		}).Style(s.FontSize(textMicro), s.FontWeight(400), s.TextColor(func() s.Color {
+			a.uiRev.Get()
+			if a.renameFeedback() != "" {
+				return colorBad
+			}
+			return colorDim
+		}))
+		ui.Row().Style(s.Gap(spaceSm), s.Width(s.Percent(100)), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Grow(1))
+			a.secondaryButton("rename-cancel", a.tr("Cancel", "取消"), 88, true, func() {
 				a.closeRename()
 			})
-			a.primaryButton(c, "rename-confirm", a.tr("OK", "确定"), 88, true, func() {
+			a.primaryButton("rename-confirm", a.tr("OK", "确定"), 88, true, func() {
 				submit()
 			})
 		})

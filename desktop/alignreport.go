@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 
 	"github.com/xswt442-cmd/muxshift/core"
 )
@@ -206,7 +206,7 @@ func (a *appState) alignmentRowResult() alignRowResult {
 
 // alignTone colours the block by what the report is worth: a live proposal, one
 // the session outgrew, or a refusal.
-func alignTone(state string) ui.Color {
+func alignTone(state string) style.Color {
 	switch state {
 	case "failed", "refused":
 		return colorWarn

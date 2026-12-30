@@ -8,8 +8,8 @@ import "github.com/egoist/mygo/ui"
 // over. A hidden node does neither — layout reserves no room and nothing is
 // painted, yet the player is still asked for a frame every pass — so the media
 // keeps running and the stage shows the current frame when it comes back.
-func (a *appState) parkedStage(c *ui.Context) {
-	ui.Box(c).Hidden(true).Children(func() {
-		a.stage(c)
+func (a *appState) parkedStage() {
+	ui.Box().Hidden(func() bool { return true }).Children(func() {
+		a.stage()
 	})
 }

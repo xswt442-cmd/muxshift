@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/lucide"
 )
 
 type dvrField struct {
@@ -105,66 +105,68 @@ type choiceOption struct {
 }
 
 // settingsPage draws the Global Settings page.
-func (a *appState) settingsPage(c *ui.Context) {
-	ui.Row(c).WidthPercent(100).AlignItems(ui.Start).Gap(spaceLg).Padding(spaceMd).Children(func() {
-		ui.Column(c).Width(190).Gap(spaceXs).Padding(spaceSm).Children(func() {
-			a.overlineLabel(c, a.tr("settings", "设置"))
+func (a *appState) settingsPage() {
+	ui.Row().Style(s.Width(s.Percent(100)), s.Align(s.Start), s.Gap(spaceLg), s.Padding(spaceMd)).Children(func() {
+		ui.Column().Style(s.Width(190), s.Gap(spaceXs), s.Padding(spaceSm)).Children(func() {
+			a.overlineLabel(a.tr("settings", "设置"))
 			for _, section := range settingsSections {
 				name := section
 				selected := name == a.settingsSection
-				row := ui.ButtonBase(c.Key("settings-tab-"+name)).Width(170).Height(a.controlHeight()).
-					Padding(0, controlPadX).Gap(spaceSm).Radius(radiusMd).Justify(ui.Start)
-				row = row.Background(stateFill(row.Hovered(), row.Pressed(), selected))
-				ink := colorTextDim
+				baseFill, ink := s.Transparent, colorTextDim
 				if selected {
-					ink = colorSelectedText
+					baseFill, ink = colorSelected, colorSelectedText
 				}
-				row = row.TextColor(ink)
+				row := ui.ButtonBase().Key("settings-tab-"+name).Style(
+					s.Width(170), s.Height(func() s.Length { a.uiRev.Get(); return s.Px(a.controlHeight()) }),
+					s.Padding(0, controlPadX), s.Gap(spaceSm), s.Radius(radiusMd), s.Justify(s.Start),
+					s.Background(baseFill), s.TextColor(ink),
+					s.Hover(s.Background(colorHover)),
+					s.Pressed(s.Background(colorPressed)),
+				)
 				row.Children(func() {
-					ui.Text(c, a.settingsSectionLabel(name)).FontSize(textBody).FontWeight(500).TextColor(ink)
+					ui.Text(a.settingsSectionLabel(name)).Style(s.FontSize(textBody), s.FontWeight(500))
 				})
-				if row.Clicked() {
+				row.OnClick(func() {
 					a.settingsSection = name
 					a.settingsErr = ""
 					a.settingsNote = ""
 					if name == "About" && !a.updateSnapshot().checked {
 						a.checkForUpdates()
 					}
-				}
+					a.invalidate()
+				})
 			}
-			ui.Box(c).Grow(1)
+			ui.Box().Style(s.Grow(1))
 			if a.settingsPath == "" {
-				ui.Text(c, a.settingsBoundary()).FontSize(textMicro).TextColor(colorDim).Wrap()
+				ui.Text(a.settingsBoundary()).Style(s.FontSize(textMicro), s.TextColor(colorDim))
 			}
 		})
-		ui.Column(c).Grow(1).Gap(spaceSm).Padding(spaceXl).Radius(radiusLg).
-			Background(colorPanel).Border(1, colorLineSoft).
-			Shadow(0, 2, 8, 0, shadowCard).Children(func() {
-			ui.Text(c, a.settingsSectionLabel(a.settingsSection)).FontSize(textTitle).FontWeight(600)
-			a.settingsForm(c)
+		ui.Column().Style(s.Grow(1), s.Gap(spaceSm), s.Padding(spaceXl), s.Radius(radiusLg), s.Background(colorPanel), s.BorderWidth(1), s.BorderColor(colorLineSoft), s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 8, Spread: 0, Color: shadowCard})).Children(func() {
+			ui.Text(a.settingsSectionLabel(a.settingsSection)).Style(s.FontSize(textTitle), s.FontWeight(600))
+			a.settingsForm()
 			if a.settingsErr != "" {
-				ui.Text(c, a.settingsErr).TextColor(colorBad).Wrap()
+				ui.Text(a.settingsErr).Style(s.TextColor(colorBad))
 			}
 			if a.settingsNote != "" {
-				ui.Text(c, a.settingsNote).TextColor(colorTextDim).Wrap()
+				ui.Text(a.settingsNote).Style(s.TextColor(colorTextDim))
 			}
 			if a.settingsSection != "About" && a.settingsSection != "Diagnostics" {
 				dirty := !sameSettings(a.settingsDraft, a.settings)
 				for _, input := range a.dvrInputs {
 					dirty = dirty || input.text != input.base
 				}
-				ui.Row(c).Gap(spaceSm).Padding(0, spaceSm).Children(func() {
-					a.primaryButton(c, "settings-apply", a.tr("Apply", "应用"), 100, dirty || a.settingsSaveDirty, func() {
+				ui.Row().Style(s.Gap(spaceSm), s.Padding(0, spaceSm)).Children(func() {
+					a.primaryButton("settings-apply", a.tr("Apply", "应用"), 100, dirty || a.settingsSaveDirty, func() {
 						a.applySettingsCommand()
 					})
-					a.secondaryButton(c, "settings-cancel", a.tr("Cancel", "取消"), 100, dirty, func() {
+					a.secondaryButton("settings-cancel", a.tr("Cancel", "取消"), 100, dirty, func() {
 						a.cancelSettingsDraft()
-					}).Border(1, colorLineSoft)
-					a.secondaryButton(c, "settings-reset", a.tr("Restore defaults", "恢复默认"), 180, true, func() {
+					}).Style(s.BorderWidth(1), s.BorderColor(colorLineSoft))
+					a.secondaryButton("settings-reset", a.tr("Restore defaults", "恢复默认"), 180, true, func() {
 						a.resetSettingsDraft()
-					}).Border(1, colorLineSoft)
+					}).Style(s.BorderWidth(1), s.BorderColor(colorLineSoft))
 					if dirty {
-						ui.Text(c, a.tr("unsaved changes", "有未应用的更改")).FontSize(textMicro).TextColor(colorWarn)
+						ui.Text(a.tr("unsaved changes", "有未应用的更改")).Style(s.FontSize(textMicro), s.TextColor(colorWarn))
 					}
 				})
 			}
@@ -185,99 +187,100 @@ func (a *appState) settingsBoundary() string {
 	}
 }
 
-func (a *appState) settingsForm(c *ui.Context) {
+func (a *appState) settingsForm() {
 	switch a.settingsSection {
 	case "General":
-		a.choiceRow(c, a.tr("Language", "语言"), "settings-language", &a.settingsDraft.Language, []choiceOption{
+		a.choiceRow(a.tr("Language", "语言"), "settings-language", &a.settingsDraft.Language, []choiceOption{
 			{"auto", a.tr("System", "跟随系统")},
 			{"zh", "中文"},
 			{"en", "English"},
 		})
-		a.choiceRow(c, a.tr("Open on", "启动页"), "settings-start", &a.settingsDraft.StartPage, a.startPageChoices())
-		a.settingsSlider(c, a.tr("Nudge step", "微调步长"), &a.settingsDraft.NudgeStep, 0.02, 1)
-		a.checkboxRow(c, &a.settingsDraft.Workspace.On, a.tr("Reopen the window where I left it", "记住窗口位置与页面"), false, "")
-		ui.Text(c, a.tr("Keys", "快捷键")).FontSize(textMicro).TextColor(colorDim).Padding(spaceSm, 0)
-		a.shortcutLine(c, "Ctrl+S", a.tr("show or hide the selected source", "显示/隐藏选中来源"))
-		a.shortcutLine(c, "Ctrl+H", a.tr("hear the selected source", "试听选中来源"))
-		a.shortcutLine(c, "Ctrl+R", a.tr("retry the selected player", "重试选中来源的播放器"))
-		a.shortcutLine(c, "Ctrl+1 … 3", a.tr("stage, diagnostics, settings", "舞台、诊断、设置"))
-		a.shortcutLine(c, "F11 / Esc", a.tr("window full screen, back to editing", "窗口全屏、返回编辑"))
+		a.choiceRow(a.tr("Open on", "启动页"), "settings-start", &a.settingsDraft.StartPage, a.startPageChoices())
+		a.settingsSlider(a.tr("Nudge step", "微调步长"), &a.settingsDraft.NudgeStep, 0.02, 1)
+		a.checkboxRow(&a.settingsDraft.Workspace.On, a.tr("Reopen the window where I left it", "记住窗口位置与页面"), false, "")
+		ui.Text(a.tr("Keys", "快捷键")).Style(s.FontSize(textMicro), s.TextColor(colorDim), s.Padding(spaceSm, 0))
+		a.shortcutLine("Ctrl+S", a.tr("show or hide the selected source", "显示/隐藏选中来源"))
+		a.shortcutLine("Ctrl+H", a.tr("hear the selected source", "试听选中来源"))
+		a.shortcutLine("Ctrl+R", a.tr("retry the selected player", "重试选中来源的播放器"))
+		a.shortcutLine("Ctrl+1 … 3", a.tr("stage, diagnostics, settings", "舞台、诊断、设置"))
+		a.shortcutLine("F11 / Esc", a.tr("window full screen, back to editing", "窗口全屏、返回编辑"))
 	case "Playback":
-		a.settingsSlider(c, a.tr("Default volume for new sources", "新来源的默认音量"), &a.settingsDraft.DefaultVolume, 0, 1)
-		a.settingsSlider(c, a.tr("Master volume", "总音量"), &a.settingsDraft.MasterVolume, 0, 1)
-		a.checkboxRow(c, &a.settingsDraft.MuteUnaligned, a.tr("Keep an unplaced source silent until it is allowed", "共同时间轴未确定的来源先静音"), false, "")
+		a.settingsSlider(a.tr("Default volume for new sources", "新来源的默认音量"), &a.settingsDraft.DefaultVolume, 0, 1)
+		a.settingsSlider(a.tr("Master volume", "总音量"), &a.settingsDraft.MasterVolume, 0, 1)
+		a.checkboxRow(&a.settingsDraft.MuteUnaligned, a.tr("Keep an unplaced source silent until it is allowed", "共同时间轴未确定的来源先静音"), false, "")
 	case "Sources":
-		a.checkboxRow(c, &a.settingsDraft.SourceMemory.On, a.tr("Reuse the level and mute I set for a source", "来源再次出现时沿用音量和静音"), false, "")
-		a.checkboxRow(c, &a.settingsDraft.SourceMemory.Remember, a.tr("Remember new sources' level and mute", "记住新来源的音量与静音"), !a.settingsDraft.SourceMemory.On,
+		a.checkboxRow(&a.settingsDraft.SourceMemory.On, a.tr("Reuse the level and mute I set for a source", "来源再次出现时沿用音量和静音"), false, "")
+		a.checkboxRow(&a.settingsDraft.SourceMemory.Remember, a.tr("Remember new sources' level and mute", "记住新来源的音量与静音"), !a.settingsDraft.SourceMemory.On,
 			a.tr("memory is off, so nothing new is remembered", "记忆已关闭，不会记录新来源"))
-		a.settingsHint(c, a.tr("only level and mute; never reopens or authorises a source", "只记住音量与静音；不会重新打开或授权来源"))
+		a.settingsHint(a.tr("only level and mute; never reopens or authorises a source", "只记住音量与静音；不会重新打开或授权来源"))
 		entries := a.settingsDraft.SourceMemory.Entries
 		if len(entries) == 0 {
-			ui.Text(c, a.tr("no remembered address", "没有记住的地址")).FontSize(textMicro).TextColor(colorDim)
+			ui.Text(a.tr("no remembered address", "没有记住的地址")).Style(s.FontSize(textMicro), s.TextColor(colorDim))
 		} else {
-			ui.Text(c, strconv.Itoa(len(entries))+a.tr(" remembered address(es), newest first", " 个地址已记住，最近的在前")).
-				FontSize(textMicro).TextColor(colorDim)
+			ui.Text(strconv.Itoa(len(entries))+a.tr(" remembered address(es), newest first", " 个地址已记住，最近的在前")).
+				Style(s.FontSize(textMicro), s.TextColor(colorDim))
 			for i, entry := range entries {
 				if i >= 4 {
-					ui.Text(c, "… "+strconv.Itoa(len(entries)-4)+a.tr(" more", " 个")).FontSize(textMicro).TextColor(colorDim)
+					ui.Text("… "+strconv.Itoa(len(entries)-4)+a.tr(" more", " 个")).Style(s.FontSize(textMicro), s.TextColor(colorDim))
 					break
 				}
 				muted := ""
 				if entry.Muted {
 					muted = a.tr(", muted", "，已静音")
 				}
-				ui.Text(c, fmt.Sprintf("%s  %.0f%%%s", identityDigest(entry.Address), entry.Volume*100, muted)).
-					FontSize(textMicro).TextColor(colorTextDim)
+				ui.Textf("%s  %.0f%%%s", identityDigest(entry.Address), entry.Volume*100, muted).
+					Style(s.FontSize(textMicro), s.TextColor(colorTextDim))
 			}
-			if ui.Button(c.Key("settings-memory-clear"), a.tr("Forget every remembered address", "清除所有记住的地址")).Width(280).Clicked() {
+			ui.Button(a.tr("Forget every remembered address", "清除所有记住的地址")).Key("settings-memory-clear").Style(s.Width(280)).OnClick(func() {
 				forgotten := a.settingsDraft.SourceMemory.Clear()
 				a.draftCleared = true
 				a.settingsNote = a.tr("forgot ", "已清除 ") + strconv.Itoa(forgotten) + a.tr(" remembered source(s); Apply writes the empty list", " 个记住的来源；应用后写入空列表")
-			}
+			})
 		}
 	case "Appearance":
-		ui.Text(c, a.tr("These appearance controls apply and save immediately. Resetting the settings draft does not change them.",
+		ui.Text(a.tr("These appearance controls apply and save immediately. Resetting the settings draft does not change them.",
 			"这些外观选项会立即生效并保存。重置设置草稿不会更改它们。")).
-			FontSize(textMicro).TextColor(colorTextDim).Wrap()
+			Style(s.FontSize(textMicro), s.TextColor(colorTextDim))
 		before := appearanceOf(a.settingsDraft)
-		a.choiceRow(c, a.tr("Colour theme", "配色"), "settings-theme", &a.settingsDraft.Theme, a.themeChoices())
-		a.choiceRow(c, a.tr("Text size", "字号"), "settings-scale", &a.settingsDraft.TextScale, a.textScaleChoices())
-		a.choiceRow(c, a.tr("Font", "字体"), "settings-font", &a.settingsDraft.FontFamily, a.fontChoices())
-		a.checkboxRow(c, &a.settingsDraft.Compact, a.tr("Tighter spacing", "更紧凑的间距"), false, "")
-		a.checkboxRow(c, &a.settingsDraft.DockOpen, a.tr("Show the timeline under the stage", "在画布下方显示时间线"), false, "")
+		a.choiceRow(a.tr("Colour theme", "配色"), "settings-theme", &a.settingsDraft.Theme, a.themeChoices())
+		a.choiceRow(a.tr("Text size", "字号"), "settings-scale", &a.settingsDraft.TextScale, a.textScaleChoices())
+		a.choiceRow(a.tr("Font", "字体"), "settings-font", &a.settingsDraft.FontFamily, a.fontChoices())
+		a.checkboxRow(&a.settingsDraft.Compact, a.tr("Tighter spacing", "更紧凑的间距"), false, "")
+		a.checkboxRow(&a.settingsDraft.DockOpen, a.tr("Show the timeline under the stage", "在画布下方显示时间线"), false, "")
 		if appearanceOf(a.settingsDraft) != before {
 			a.applyAppearanceNow()
 		}
-		if ui.Button(c.Key("settings-appearance-reset"), a.tr("Reset appearance now", "立即恢复外观默认值")).Height(28).Clicked() {
+		ui.Button(a.tr("Reset appearance now", "立即恢复外观默认值")).Key("settings-appearance-reset").Style(s.Height(28)).OnClick(func() {
 			a.resetAppearanceNow()
-		}
-		ui.Text(c, a.tr("Console layout is saved with Apply.", "控制台布局会随“应用”保存。")).
-			FontSize(textMicro).TextColor(colorTextDim).Wrap()
-		a.choiceRow(c, a.tr("Console layout", "控制台布局"), "settings-console", &a.settingsDraft.ConsoleLayout, a.consoleLayoutChoices())
+		})
+		ui.Text(a.tr("Console layout is saved with Apply.", "控制台布局会随“应用”保存。")).
+			Style(s.FontSize(textMicro), s.TextColor(colorTextDim))
+		a.choiceRow(a.tr("Console layout", "控制台布局"), "settings-console", &a.settingsDraft.ConsoleLayout, a.consoleLayoutChoices())
 	case "DVR":
-		ui.Text(c, a.tr("These limits apply to newly opened replay buffers.", "这些设置适用于新开的回放缓存。")).Wrap()
+		ui.Text(a.tr("These limits apply to newly opened replay buffers.", "这些设置适用于新开的回放缓存。"))
 		values := a.settingsDraft.DVR.FieldValues()
 		for i, field := range dvrFields {
-			a.dvrStepper(c, field, &a.dvrInputs[i], values[i])
+			a.dvrStepper(field, &a.dvrInputs[i], values[i])
 		}
-		a.settingsHint(c, a.dvrLimitSummary(a.budget)+a.tr(" (from ", "（来自 ")+a.budgetSourceLabel()+a.tr(")", "）"))
-		a.settingsHint(c, a.tr("Enter 0 for an unlimited cache or recording size.", "缓存或录制上限填 0 表示不限制。"))
+		a.settingsHint(a.dvrLimitSummary(a.budget) + a.tr(" (from ", "（来自 ") + a.budgetSourceLabel() + a.tr(")", "）"))
+		a.settingsHint(a.tr("Enter 0 for an unlimited cache or recording size.", "缓存或录制上限填 0 表示不限制。"))
 	case "Diagnostics":
-		ui.Text(c, strconv.Itoa(a.eventCount())+a.tr(" event(s) in the session, ", " 个事件，")+strconv.Itoa(len(a.items))+a.tr(" source(s)", " 个来源"))
+		ui.Text(strconv.Itoa(a.eventCount()) + a.tr(" event(s) in the session, ", " 个事件，") + strconv.Itoa(len(a.items)) + a.tr(" source(s)", " 个来源"))
 	case "About":
-		a.aboutPage(c)
+		a.aboutPage()
 	}
 }
 
-func (a *appState) choiceRow(c *ui.Context, label, key string, current *string, options []choiceOption) {
-	ui.Column(c).Gap(spaceXs).WidthPercent(100).Children(func() {
-		ui.Text(c, label).FontSize(textMicro).TextColor(colorDim)
-		track := a.segmentTrack(c)
-		track.AlignSelf(ui.Start).Children(func() {
+func (a *appState) choiceRow(label, key string, current *string, options []choiceOption) {
+	ui.Column().Style(s.Gap(spaceXs), s.Width(s.Percent(100))).Children(func() {
+		ui.Text(label).Style(s.FontSize(textMicro), s.TextColor(colorDim))
+		track := a.segmentTrack().Style(s.AlignSelf(s.Start))
+		track.Children(func() {
 			for _, option := range options {
 				opt := option
-				a.segmentedOption(c, key+"-"+opt.value, opt.label, *current == opt.value, false, func() {
+				a.segmentedOption(key+"-"+opt.value, opt.label, *current == opt.value, false, func() {
 					*current = opt.value
+					a.invalidate()
 				})
 			}
 		})
@@ -321,14 +324,14 @@ func (a *appState) fontChoices() []choiceOption {
 	}
 }
 
-func (a *appState) settingsRow(c *ui.Context, label string, control func()) {
-	ui.Row(c).Gap(spaceSm).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).Width(260).FontSize(textBody).TextColor(colorText)
+func (a *appState) settingsRow(label string, control func()) {
+	ui.Row().Style(s.Gap(spaceSm), s.Align(s.Center)).Children(func() {
+		ui.Text(label).Style(s.Width(260), s.FontSize(textBody), s.TextColor(colorText))
 		control()
 	})
 }
 
-func (a *appState) dvrStepper(c *ui.Context, field dvrField, input *dvrDraftInput, fallback int64) {
+func (a *appState) dvrStepper(field dvrField, input *dvrDraftInput, fallback int64) {
 	if input.text == input.base {
 		input.base = field.format(fallback)
 		input.text = input.base
@@ -336,24 +339,29 @@ func (a *appState) dvrStepper(c *ui.Context, field dvrField, input *dvrDraftInpu
 	name := a.tr(field.label, field.labelZH)
 	unit := a.dvrFieldUnit(field)
 	value, valid := field.parse(input.text)
+	textSig := ui.NewSignal(input.text)
 	change := func(delta int64) {
 		input.text = field.format(min(field.max, max(field.min, value+delta)))
+		textSig.Set(input.text)
+		a.invalidate()
 	}
 	step := field.format(field.step) + " " + unit
-	ui.Column(c).Gap(spaceXs).WidthPercent(100).Children(func() {
-		ui.Text(c, name).FontSize(textMicro).TextColor(colorDim)
-		ui.Row(c).Gap(spaceSm).AlignItems(ui.Center).Children(func() {
-			a.secondaryButton(c, field.key+"-less", "−", 36, valid && value > field.min,
+	ui.Column().Style(s.Gap(spaceXs), s.Width(s.Percent(100))).Children(func() {
+		ui.Text(name).Style(s.FontSize(textMicro), s.TextColor(colorDim))
+		ui.Row().Style(s.Gap(spaceSm), s.Align(s.Center)).Children(func() {
+			a.secondaryButton(field.key+"-less", "−", 36, valid && value > field.min,
 				func() { change(-field.step) }).Tooltip("−" + step)
-			c.Key(field.key + "-value")
-			number := a.field(c, &input.text).Width(100).TextAlign(ui.End).
-				FontSize(textBody).FontWeight(500).FontFeatures("tnum").TextColor(colorText).
-				Description(name + " (" + unit + ")")
+			styleAttrs := []s.Attr{s.Width(100), s.TextAlign(s.End), s.FontSize(textBody), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(colorText)}
 			if !valid {
-				number.Border(1, colorBad)
+				styleAttrs = append(styleAttrs, s.BorderWidth(1), s.BorderColor(colorBad))
 			}
-			ui.Text(c, unit).Width(34).FontSize(textMicro).TextColor(colorTextDim).SingleLine()
-			a.secondaryButton(c, field.key+"-more", "+", 36, valid && value < field.max,
+			a.field(textSig).
+				Key(field.key + "-value").
+				Style(a.fieldStyle(styleAttrs...)...).
+				Description(name + " (" + unit + ")").
+				OnChange(func() { input.text = textSig.Peek() })
+			ui.Text(unit).Style(s.Width(34), s.FontSize(textMicro), s.TextColor(colorTextDim), s.SingleLine(true))
+			a.secondaryButton(field.key+"-more", "+", 36, valid && value < field.max,
 				func() { change(field.step) }).Tooltip("+" + step)
 		})
 	})
@@ -366,89 +374,91 @@ func (a *appState) dvrFieldUnit(field dvrField) string {
 	return "MiB"
 }
 
-func (a *appState) settingsSlider(c *ui.Context, label string, value *float64, lo, hi float64) {
-	ui.Row(c).Gap(spaceSm).Padding(0, spaceSm).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(textBody).TextColor(colorText)
-		ui.Box(c).Grow(1)
-		ui.Text(c, fmt.Sprintf("%.2f", *value)).Width(64).FontSize(textSmall).
-			FontWeight(500).TextColor(colorTextDim).TextAlign(ui.End).FontFeatures("tnum").SingleLine()
+func (a *appState) settingsSlider(label string, value *float64, lo, hi float64) {
+	sig := ui.NewSignal(*value)
+	ui.Row().Style(s.Gap(spaceSm), s.Padding(0, spaceSm), s.Align(s.Center)).Children(func() {
+		ui.Text(label).Style(s.FontSize(textBody), s.TextColor(colorText))
+		ui.Box().Style(s.Grow(1))
+		ui.Text(func() string { return fmt.Sprintf("%.2f", sig.Get()) }).Style(s.Width(64), s.FontSize(textSmall), s.FontWeight(500), s.TextColor(colorTextDim), s.TextAlign(s.End), s.FontFeatures("tnum"), s.SingleLine(true))
 	})
-	a.rangeSlider(c, "settings-"+label, value, lo, hi, 0)
+	a.rangeSlider("settings-"+label, sig, lo, hi, 0, func(v float64) {
+		*value = v
+	})
 }
 
-func (a *appState) settingsHint(c *ui.Context, text string) {
-	ui.Text(c, text).FontSize(textMicro).TextColor(colorDim).Wrap()
+func (a *appState) settingsHint(text string) {
+	ui.Text(text).Style(s.FontSize(textMicro), s.TextColor(colorDim))
 }
 
-func (a *appState) checkboxRow(c *ui.Context, checked *bool, label string, disabled bool, tip string) ui.Element {
-	row := ui.CheckboxBase(c, checked).Gap(spaceSm).AlignItems(ui.Center).FocusRing(false)
+func (a *appState) checkboxRow(checked *bool, label string, disabled bool, tip string) ui.Element {
+	sig := ui.NewSignal(*checked)
+	ui.Effect(func() {
+		*checked = sig.Get()
+	})
+	row := ui.CheckboxBase(sig).Style(s.Gap(spaceSm), s.Align(s.Center)).FocusRing(false)
 	if disabled {
 		row = row.Disabled(true)
 	}
 	if tip != "" {
 		row = row.Tooltip(tip)
 	}
-	fill, edge := colorPanel2, colorCheckEdge
-	if disabled {
-		fill, edge = colorPanel2, colorLine
-	} else if row.Pressed() {
-		fill, edge = colorAccentDown, colorAccentDown
-	} else if *checked {
-		fill, edge = colorAccent, colorAccent
-	} else if row.Hovered() {
-		fill, edge = colorHover, colorDim
-	}
 	ink := colorText
 	if disabled {
 		ink = colorDim
 	}
 	row.Children(func() {
-		box := ui.Box(c).Width(18).Height(18).Radius(5).Shrink(0).
-			Background(fill).Border(1, edge).Center()
+		box := ui.Box().Style(s.Dynamic(func() s.Attr {
+			fill, edge := colorPanel2, colorCheckEdge
+			if disabled {
+				fill, edge = colorPanel2, colorLine
+			} else if sig.Get() {
+				fill, edge = colorAccent, colorAccent
+			}
+			return s.Of(s.Width(18), s.Height(18), s.Radius(5), s.NoShrink(true), s.Background(fill), s.BorderWidth(1), s.BorderColor(edge), s.Align(s.Center), s.Justify(s.Center))
+		}))
 		box.DrawOver(func(p *ui.Painter, r ui.Rect) {
 			if row.FocusVisible() {
-				p.FocusRing(r, [4]float32{5, 5, 5, 5})
+				p.FocusRing(r, 5)
 			}
 		})
 		box.Children(func() {
-			if *checked {
-				ui.Icon(c, lucide.Check()).Size(12, 12).TextColor(colorAccentText)
-			}
+			ui.Show(func() bool { return sig.Get() }, func() {
+				ui.Icon(iconCheck()).Style(s.Width(12), s.Height(12), s.TextColor(colorAccentText))
+			})
 		})
-		ui.Text(c, label).FontSize(textBody).TextColor(ink)
+		ui.Text(label).Style(s.FontSize(textBody), s.TextColor(ink))
 	})
 	return row
 }
 
-func (a *appState) shortcutLine(c *ui.Context, keys, what string) {
-	ui.Row(c).Gap(12).WidthPercent(100).AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Width(150).Gap(4).AlignItems(ui.Center).Children(func() {
-			a.shortcutKeys(c, keys)
+func (a *appState) shortcutLine(keys, what string) {
+	ui.Row().Style(s.Gap(12), s.Width(s.Percent(100)), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Width(150), s.Gap(4), s.Align(s.Center)).Children(func() {
+			a.shortcutKeys(keys)
 		})
-		ui.Text(c, what).FontSize(textCaption).TextColor(colorTextDim)
+		ui.Text(what).Style(s.FontSize(textCaption), s.TextColor(colorTextDim))
 	})
 }
 
-func (a *appState) shortcutKeys(c *ui.Context, keys string) {
+func (a *appState) shortcutKeys(keys string) {
 	if parts := strings.Split(keys, " / "); len(parts) == 2 {
-		a.keycap(c, parts[0])
-		ui.Text(c, "/").FontSize(textMicro).TextColor(colorDim)
-		a.keycap(c, parts[1])
+		a.keycap(parts[0])
+		ui.Text("/").Style(s.FontSize(textMicro), s.TextColor(colorDim))
+		a.keycap(parts[1])
 		return
 	}
 	parts := strings.Split(keys, "+")
 	for i, part := range parts {
 		if i > 0 {
-			ui.Text(c, "+").FontSize(textMicro).TextColor(colorDim)
+			ui.Text("+").Style(s.FontSize(textMicro), s.TextColor(colorDim))
 		}
-		a.keycap(c, strings.TrimSpace(part))
+		a.keycap(strings.TrimSpace(part))
 	}
 }
 
-func (a *appState) keycap(c *ui.Context, label string) {
-	ui.Box(c).Height(22).MinWidth(22).Padding(0, 6).Radius(4).
-		Background(colorPanel2).Border(1, colorLine).Center().Children(func() {
-		ui.Text(c, label).FontSize(textMicro).FontWeight(500).TextColor(colorText).SingleLine()
+func (a *appState) keycap(label string) {
+	ui.Box().Style(s.Height(22), s.MinWidth(22), s.Padding(0, 6), s.Radius(4), s.Background(colorPanel2), s.BorderWidth(1), s.BorderColor(colorLine), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Text(label).Style(s.FontSize(textMicro), s.FontWeight(500), s.TextColor(colorText), s.SingleLine(true))
 	})
 }
 

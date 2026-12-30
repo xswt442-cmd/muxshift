@@ -13,14 +13,14 @@ import (
 	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/lucide"
 )
 
 // stateFill is the one table of pointer states. A selected control keeps its
 // mark while the pointer is elsewhere; a disabled one has no pointer state at
 // all, so callers leave it unselected.
-func stateFill(hovered, pressed, selected bool) ui.Color {
+func stateFill(hovered, pressed, selected bool) s.Color {
 	switch {
 	case pressed:
 		return colorPressed
@@ -29,42 +29,40 @@ func stateFill(hovered, pressed, selected bool) ui.Color {
 	case hovered:
 		return colorHover
 	}
-	return ui.Transparent
+	return s.Transparent
 }
 
 // iconButton is the one icon operation: a 28x28 hit area, 16 DIP of icon, no
 // border, and a background only while the pointer is on it. selected marks a
 // mode that stays on (the list layout, an enabled panel), not a press.
-func (a *appState) iconButton(c *ui.Context, key string, icon *ui.SVG, tip string, selected bool, onClick func()) bool {
+func (a *appState) iconButton(key string, icon *ui.SVG, tip string, selected bool, onClick func()) bool {
 	ink := colorTextDim
 	if selected {
 		ink = colorSelectedText
 	}
-	return a.iconButtonSized(c, key, icon, tip, 28, ink, selected, onClick)
+	return a.iconButtonSized(key, icon, tip, 28, ink, selected, onClick)
 }
 
 // ghostButton is a quiet text action: no face until the pointer is on it.
 // Keeping the background transparent is what makes the transport read as
 // controls on the canvas rather than as a row of dark blocks.
-func (a *appState) ghostButton(c *ui.Context, key, label string, width float32, onClick func()) ui.Element {
-	button := ui.ButtonBase(c.Key(key)).Height(32).Padding(0, spaceMd).Radius(radiusMd).
-		AlignItems(ui.Center).Shrink(0).AlignSelf(ui.Center)
+func (a *appState) ghostButton(key, label string, width float32, onClick func()) ui.Element {
+	attrs := []s.Attr{
+		s.Height(32), s.Padding(0, spaceMd), s.Radius(radiusMd),
+		s.Align(s.Center), s.NoShrink(true), s.AlignSelf(s.Center),
+		s.Background(s.Transparent), s.TextColor(colorTextDim),
+		s.Hover(s.Background(colorHover), s.TextColor(colorText)),
+		s.Pressed(s.Background(colorPressed), s.TextColor(colorText)),
+	}
 	if width > 0 {
-		button = button.Width(width)
+		attrs = append(attrs, s.Width(width))
 	}
-	fill := ui.Transparent
-	ink := colorTextDim
-	if button.Pressed() {
-		fill, ink = colorPressed, colorText
-	} else if button.Hovered() {
-		fill, ink = colorHover, colorText
-	}
-	button = button.Background(fill).TextColor(ink)
+	button := ui.ButtonBase().Key(key).Style(attrs...)
 	button.Children(func() {
-		ui.Text(c, label).FontSize(textSmall).FontWeight(500).TextColor(ink).SingleLine()
+		ui.Text(label).Style(s.FontSize(textSmall), s.FontWeight(500), s.TextColor(colorTextDim), s.SingleLine(true))
 	})
-	if button.Clicked() && onClick != nil {
-		onClick()
+	if onClick != nil {
+		button.OnClick(onClick)
 	}
 	return button
 }
@@ -73,32 +71,36 @@ func (a *appState) ghostButton(c *ui.Context, key, label string, width float32, 
 // uses it where a word alone left the row looking like a list of links. The
 // icon and the label share the button's ink, so hover and pressed stay one
 // state.
-func (a *appState) ghostIconButton(c *ui.Context, key, label string, icon *ui.SVG, width float32, compact bool, onClick func()) ui.Element {
-	button := ui.ButtonBase(c.Key(key)).Height(32).Padding(0, spaceMd).Radius(radiusMd).
-		AlignItems(ui.Center).Shrink(0).AlignSelf(ui.Center).Label(label)
+func (a *appState) ghostIconButton(key, label string, icon *ui.SVG, width float32, compact bool, onClick func()) ui.Element {
+	attrs := []s.Attr{
+		s.Height(32), s.Radius(radiusMd),
+		s.Align(s.Center), s.NoShrink(true), s.AlignSelf(s.Center),
+		s.Background(s.Transparent), s.TextColor(colorTextDim),
+		s.Hover(s.Background(colorHover), s.TextColor(colorText)),
+		s.Pressed(s.Background(colorPressed), s.TextColor(colorText)),
+	}
 	if compact {
-		button = button.Width(a.controlHeight()).Padding(0).Justify(ui.Center).Tooltip(label)
-	} else if width > 0 {
-		button = button.Width(width)
+		attrs = append(attrs, s.Width(a.controlHeight()), s.Padding(0), s.Justify(s.Center))
+	} else {
+		attrs = append(attrs, s.Padding(0, spaceMd))
+		if width > 0 {
+			attrs = append(attrs, s.Width(width))
+		}
 	}
-	fill := ui.Transparent
-	ink := colorTextDim
-	if button.Pressed() {
-		fill, ink = colorPressed, colorText
-	} else if button.Hovered() {
-		fill, ink = colorHover, colorText
+	button := ui.ButtonBase().Key(key).Label(label).Style(attrs...)
+	if compact {
+		button = button.Tooltip(label)
 	}
-	button = button.Background(fill).TextColor(ink)
 	button.Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icon).Size(14, 14).TextColor(ink)
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(colorTextDim))
 			if !compact {
-				ui.Text(c, label).FontSize(textSmall).FontWeight(500).TextColor(ink).SingleLine()
+				ui.Text(label).Style(s.FontSize(textSmall), s.FontWeight(500), s.TextColor(colorTextDim), s.SingleLine(true))
 			}
 		})
 	})
-	if button.Clicked() && onClick != nil {
-		onClick()
+	if onClick != nil {
+		button.OnClick(onClick)
 	}
 	return button
 }
@@ -106,70 +108,80 @@ func (a *appState) ghostIconButton(c *ui.Context, key, label string, icon *ui.SV
 // rowSurface is the shared inset row. A list row carries its grouping in the
 // background and its hover/selected state, not in a permanent outline: the
 // outline is reserved for an operation block such as one source's sync card.
-func (a *appState) rowSurface(c *ui.Context) ui.Element {
-	return ui.Row(c).WidthPercent(100).Background(colorRow).Radius(radiusMd)
+func (a *appState) rowSurface() ui.Element {
+	return ui.Row().Style(s.Width(s.Percent(100)), s.Background(colorRow), s.Radius(radiusMd))
 }
 
 // columnSurface is rowSurface for a block with two lines, as one source's
 // sync control is.
-func (a *appState) columnSurface(c *ui.Context) ui.Element {
-	return ui.Column(c).WidthPercent(100).Background(colorRow).Radius(radiusMd)
+func (a *appState) columnSurface() ui.Element {
+	return ui.Column().Style(s.Width(s.Percent(100)), s.Background(colorRow), s.Radius(radiusMd))
 }
 
 // quietIconButton is an operation that carries its state in the icon's ink and
 // stays transparent otherwise: the eye on the stage, the sound a channel is
 // making. A permanent square around every one of them is what the spec's
 // "transparent until hover" rule removes.
-func (a *appState) quietIconButton(c *ui.Context, key string, icon *ui.SVG, tip string, ink ui.Color, onClick func()) bool {
-	return a.iconButtonSized(c, key, icon, tip, 28, ink, false, onClick)
+func (a *appState) quietIconButton(key string, icon *ui.SVG, tip string, ink s.Color, onClick func()) bool {
+	return a.iconButtonSized(key, icon, tip, 28, ink, false, onClick)
 }
 
 // iconButtonSized is the one drawing of an icon operation. The stage's tool
 // cluster is the only caller that asks for 32 instead of 28.
-func (a *appState) iconButtonSized(c *ui.Context, key string, icon *ui.SVG, tip string, size float32, ink ui.Color, background bool, onClick func()) bool {
-	button := ui.ButtonBase(c.Key(key)).Width(size).Height(size).Radius(radiusMd).Padding(0).
-		Tooltip(tip)
-	button = button.Background(stateFill(button.Hovered(), button.Pressed(), background))
-	button = button.TextColor(ink)
+func (a *appState) iconButtonSized(key string, icon *ui.SVG, tip string, size float32, ink s.Color, background bool, onClick func()) bool {
+	baseFill := s.Transparent
+	if background {
+		baseFill = colorSelected
+	}
+	button := ui.ButtonBase().Key(key).Tooltip(tip).Style(
+		s.Width(size), s.Height(size), s.Radius(radiusMd), s.Padding(0),
+		s.Background(baseFill), s.TextColor(ink),
+		s.Hover(s.Background(colorHover)),
+		s.Pressed(s.Background(colorPressed)),
+	)
 	button.Children(func() {
-		ui.Icon(c, icon).Size(16, 16)
+		ui.Icon(icon).Style(s.Width(16), s.Height(16))
 	})
-	if button.Clicked() {
-		if onClick != nil {
-			onClick()
-		}
-		return true
+	if onClick != nil {
+		button.OnClick(onClick)
 	}
 	return false
 }
 
 // volumeSlider is the one level control: 0..1 with the console's width.
-func (a *appState) volumeSlider(c *ui.Context, key string, value *float64, width float32) bool {
-	return a.rangeSlider(c, key, value, 0, 1, width)
+func (a *appState) volumeSlider(key string, value *float64, width float32, onChange func(float64)) ui.Element {
+	sig := ui.NewSignal(*value)
+	return a.rangeSlider(key, sig, 0, 1, width, func(v float64) {
+		*value = v
+		if onChange != nil {
+			onChange(v)
+		}
+	})
 }
 
 // rangeSlider draws a 4 DIP track, a 12 DIP round knob and the accent on the
 // part that is in effect; width <= 0 fills the parent. SliderBase keeps the
 // dragging, the arrow keys and the accessibility range, the look is ours.
-func (a *appState) rangeSlider(c *ui.Context, key string, value *float64, lo, hi float64, width float32) bool {
-	slider := ui.SliderBase(c.Key(key), value, lo, hi).Height(24).Padding(0, 6)
+func (a *appState) rangeSlider(key string, value *ui.Signal[float64], lo, hi float64, width float32, onChange func(float64)) ui.Element {
+	w := s.Percent(100)
 	if width > 0 {
-		slider = slider.Width(width)
-	} else {
-		slider = slider.WidthPercent(100)
+		w = s.Px(width)
 	}
+	slider := ui.SliderBase(value, lo, hi).Key(key).Style(s.Width(w), s.Height(24), s.Padding(0, 6))
+	ui.Effect(func() {
+		_ = value.Get()
+		slider.Repaint()
+	})
 	slider.Draw(func(p *ui.Painter, r ui.Rect) {
 		frac := float32(0)
 		if hi > lo {
-			frac = float32((*value - lo) / (hi - lo))
+			frac = float32((value.Peek() - lo) / (hi - lo))
 		}
 		if frac < 0 {
 			frac = 0
 		} else if frac > 1 {
 			frac = 1
 		}
-		// The draw rect is SliderBase's content box: the value mapping uses
-		// the same x/width, so the track must not inset it a second time.
 		mid := r.Y + r.H/2
 		x0 := r.X
 		track := r.W
@@ -178,207 +190,198 @@ func (a *appState) rangeSlider(c *ui.Context, key string, value *float64, lo, hi
 		}
 		p.Fill(ui.Rect{X: x0, Y: mid - 2, W: track, H: 4}, colorLine, 2)
 		p.Fill(ui.Rect{X: x0, Y: mid - 2, W: track * frac, H: 4}, colorAccent, 2)
-		// A 14 DIP knob with a dark halo: the halo separates it from a track of
-		// the same light value, so the control reads as a knob rather than a
-		// dot painted on the line.
 		p.Fill(ui.Rect{X: x0 + track*frac - 8, Y: mid - 8, W: 16, H: 16},
-			ui.RGBA(0, 0, 0, 0.28), 8)
+			s.RGBA(0, 0, 0, 0.28), 8)
 		p.Fill(ui.Rect{X: x0 + track*frac - 7, Y: mid - 7, W: 14, H: 14}, colorSliderKnob, 7)
 	})
-	return slider.Changed()
+	if onChange != nil {
+		slider.OnChange(func() {
+			onChange(value.Peek())
+		})
+	}
+	return slider
 }
 
 // offsetStepper is the one time-offset control: a 136x28 box holding a minus, a
 // monospaced number with its unit in the quiet ink, and a plus. The border is
 // the one place in the console that earns a line; the buttons inside do not.
-func (a *appState) offsetStepper(c *ui.Context, key string, offset time.Duration, step time.Duration, onChange func(time.Duration)) {
-	ui.Row(c).Width(136).Height(28).Radius(radiusCard).Background(colorBg).
-		Border(1, colorLineSoft).AlignItems(ui.Center).Children(func() {
+func (a *appState) offsetStepper(key string, offset time.Duration, step time.Duration, onChange func(time.Duration)) {
+	ui.Row().Style(s.Width(136), s.Height(28), s.Radius(radiusCard), s.Background(colorBg), s.BorderWidth(1), s.BorderColor(colorLineSoft), s.Align(s.Center)).Children(func() {
 		stepButton := func(buttonKey string, icon *ui.SVG, tip string, delta time.Duration) {
-			button := ui.ButtonBase(c.Key(buttonKey)).Width(26).Height(26).Radius(radiusSm).
-				Padding(0).Tooltip(tip)
-			button = button.Background(stateFill(button.Hovered(), button.Pressed(), false))
-			button = button.TextColor(colorTextDim)
+			button := ui.ButtonBase().Key(buttonKey).Tooltip(tip).Style(
+				s.Width(26), s.Height(26), s.Radius(radiusSm), s.Padding(0),
+				s.Background(s.Transparent), s.TextColor(colorTextDim),
+				s.Hover(s.Background(colorHover)),
+				s.Pressed(s.Background(colorPressed)),
+			)
 			button.Children(func() {
-				ui.Icon(c, icon).Size(16, 16)
+				ui.Icon(icon).Style(s.Width(16), s.Height(16))
 			})
-			if button.Clicked() {
+			button.OnClick(func() {
 				onChange(delta)
-			}
+			})
 		}
-		stepButton(key+"-", lucide.Minus(),
+		stepButton(key+"-", iconMinus(),
 			fmt.Sprintf(a.tr("offset -%.2f s", "偏移 −%.2f 秒"), step.Seconds()), -step)
-		ui.Box(c).Width(1).Height(16).Background(colorLineSoft)
-		ui.Box(c).Width(80).HeightPercent(100).Center().Children(func() {
-			ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, fmt.Sprintf("%+.2f", offset.Seconds())).FontSize(textBody).
-					FontWeight(500).TextColor(colorText).FontFeatures("tnum")
-				ui.Text(c, "s").FontSize(textMicro).FontWeight(400).TextColor(colorDim)
+		ui.Box().Style(s.Width(1), s.Height(16), s.Background(colorLineSoft))
+		ui.Box().Style(s.Width(80), s.Height(s.Percent(100)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Row().Style(s.Gap(3), s.Align(s.Center)).Children(func() {
+				ui.Textf("%+.2f", offset.Seconds()).Style(s.FontSize(textBody), s.FontWeight(500), s.TextColor(colorText), s.FontFeatures("tnum"))
+				ui.Text("s").Style(s.FontSize(textMicro), s.FontWeight(400), s.TextColor(colorDim))
 			})
 		})
-		ui.Box(c).Width(1).Height(16).Background(colorLineSoft)
-		stepButton(key+"+", lucide.Plus(),
+		ui.Box().Style(s.Width(1), s.Height(16), s.Background(colorLineSoft))
+		stepButton(key+"+", iconPlus(),
 			fmt.Sprintf(a.tr("offset +%.2f s", "偏移 +%.2f 秒"), step.Seconds()), step)
 	})
 }
 
 // --- P7 control primitives --------------------------------------------------
-//
-// The console used to build each text button by hand, so the same action was 26
-// DIP high in one panel and 34 in the next, with a different corner and padding.
-// The three families below are now the one definition of a raised or filled
-// button: they differ only in colour, never in shape, spacing or type. Each
-// takes the scale-aware control height and the shared control radius and draws a
-// 12/500 label — the same spec as every other body control.
 
 // controlFrame is the shared skeleton of a family button. Width 0 means "as wide
 // as the label and padding need"; pass a width to pin it.
-func (a *appState) controlFrame(c *ui.Context, key string, width float32) ui.Element {
-	button := ui.ButtonBase(c.Key(key)).Height(a.controlHeight()).
-		Padding(0, controlPadX).Radius(radiusMd).AlignItems(ui.Center).
-		Shrink(0).AlignSelf(ui.Center)
+func (a *appState) controlFrame(key string, width float32, attrs ...s.Attr) ui.Element {
+	base := []s.Attr{
+		s.Height(a.controlHeight()), s.Padding(0, controlPadX), s.Radius(radiusMd),
+		s.Align(s.Center), s.NoShrink(true), s.AlignSelf(s.Center),
+	}
 	if width > 0 {
-		button = button.Width(width)
+		base = append(base, s.Width(width))
 	}
-	return button
+	base = append(base, attrs...)
+	return ui.ButtonBase().Key(key).Style(base...)
 }
 
-// primaryButton is the accent-filled call to action: Add, OK, Play. Hover and
-// pressed step through the accent's light/dark pair so it still reads as raised
-// while a pointer is on it; disabled keeps the panel face and the quiet ink.
-func (a *appState) primaryButton(c *ui.Context, key, label string, width float32, enabled bool, onClick func()) ui.Element {
-	button := a.controlFrame(c, key, width)
-	fill, ink := colorAccent, colorAccentText
-	switch {
-	case !enabled:
-		fill, ink = colorPanel2, colorDim
+// primaryButton is the accent-filled call to action: Add, OK, Play.
+func (a *appState) primaryButton(key, label string, width float32, enabled bool, onClick func()) ui.Element {
+	var attrs []s.Attr
+	ink := colorAccentText
+	if !enabled {
+		ink = colorDim
+		attrs = []s.Attr{s.Background(colorPanel2), s.TextColor(colorDim)}
+	} else {
+		attrs = []s.Attr{
+			s.Background(colorAccent), s.TextColor(colorAccentText),
+			s.Hover(s.Background(colorAccentHi), s.TextColor(colorAccentText)),
+			s.Pressed(s.Background(colorAccentDown), s.TextColor(colorAccentText)),
+		}
+	}
+	button := a.controlFrame(key, width, attrs...)
+	if !enabled {
 		button = button.Disabled(true)
-	case button.Pressed():
-		fill, ink = colorAccentDown, colorAccentText
-	case button.Hovered():
-		fill, ink = colorAccentHi, colorAccentText
 	}
-	button = button.Background(fill).TextColor(ink)
 	button.Children(func() {
-		ui.Text(c, label).FontSize(textSmall).FontWeight(500).TextColor(ink).SingleLine()
+		ui.Text(label).Style(s.FontSize(textSmall), s.FontWeight(500), s.TextColor(ink), s.SingleLine(true))
 	})
-	if button.Clicked() && enabled && onClick != nil {
-		onClick()
+	if enabled && onClick != nil {
+		button.OnClick(onClick)
 	}
 	return button
 }
 
-// secondaryButton is the quiet raised action beside a primary one: Cancel, the
-// diagnostics buttons, a dialog's alternative. It carries a panel face so it
-// sits above the page, and steps to hover/pressed while the pointer is on it.
-func (a *appState) secondaryButton(c *ui.Context, key, label string, width float32, enabled bool, onClick func()) ui.Element {
-	button := a.controlFrame(c, key, width)
-	fill, ink := colorPanel2, colorText
-	switch {
-	case !enabled:
-		fill, ink = ui.Transparent, colorDim
+// secondaryButton is the quiet raised action beside a primary one.
+func (a *appState) secondaryButton(key, label string, width float32, enabled bool, onClick func()) ui.Element {
+	var attrs []s.Attr
+	ink := colorText
+	if !enabled {
+		ink = colorDim
+		attrs = []s.Attr{s.Background(s.Transparent), s.TextColor(colorDim)}
+	} else {
+		attrs = []s.Attr{
+			s.Background(colorPanel2), s.TextColor(colorText),
+			s.Hover(s.Background(colorHover)),
+			s.Pressed(s.Background(colorPressed)),
+		}
+	}
+	button := a.controlFrame(key, width, attrs...)
+	if !enabled {
 		button = button.Disabled(true)
-	case button.Pressed():
-		fill, ink = colorPressed, colorText
-	case button.Hovered():
-		fill = colorHover
 	}
-	button = button.Background(fill).TextColor(ink)
 	button.Children(func() {
-		ui.Text(c, label).FontSize(textSmall).FontWeight(500).TextColor(ink).SingleLine()
+		ui.Text(label).Style(s.FontSize(textSmall), s.FontWeight(500), s.TextColor(ink), s.SingleLine(true))
 	})
-	if button.Clicked() && enabled && onClick != nil {
-		onClick()
+	if enabled && onClick != nil {
+		button.OnClick(onClick)
 	}
 	return button
 }
 
-// dangerButton is the destructive action. It stays flat until the pointer is on
-// it, then keeps the warning ink the spec's destructive rows use; it never wears
-// a permanent red box.
-func (a *appState) dangerButton(c *ui.Context, key, label string, width float32, onClick func()) ui.Element {
-	button := a.controlFrame(c, key, width)
-	fill, ink := ui.Transparent, colorBad
-	if button.Pressed() {
-		fill = colorPressed
-	} else if button.Hovered() {
-		fill = colorHover
-	}
-	button = button.Background(fill).TextColor(ink)
+// dangerButton is the destructive action.
+func (a *appState) dangerButton(key, label string, width float32, onClick func()) ui.Element {
+	button := a.controlFrame(key, width,
+		s.Background(s.Transparent), s.TextColor(colorBad),
+		s.Hover(s.Background(colorHover)),
+		s.Pressed(s.Background(colorPressed)),
+	)
 	button.Children(func() {
-		ui.Text(c, label).FontSize(textSmall).FontWeight(500).TextColor(ink).SingleLine()
+		ui.Text(label).Style(s.FontSize(textSmall), s.FontWeight(500), s.TextColor(colorBad), s.SingleLine(true))
 	})
-	if button.Clicked() && onClick != nil {
-		onClick()
+	if onClick != nil {
+		button.OnClick(onClick)
 	}
 	return button
 }
 
-// segmentTrack is the rounded trough a segmented control sits in: one inset
-// background with a hairline, the same in the settings form, the console panel
-// chips, the properties tabs and the add-source chooser.
-func (a *appState) segmentTrack(c *ui.Context) ui.Element {
-	return ui.Row(c).Height(a.controlHeight()).Padding(segmentPad).Gap(segmentGap).
-		Radius(radiusMd).Background(colorBgSoft).Border(1, colorLineSoft).
-		AlignItems(ui.Center)
+// segmentTrack is the rounded trough a segmented control sits in.
+func (a *appState) segmentTrack() ui.Element {
+	return ui.Row().Style(s.Height(a.controlHeight()), s.Padding(segmentPad), s.Gap(segmentGap), s.Radius(radiusMd), s.Background(colorBgSoft), s.BorderWidth(1), s.BorderColor(colorLineSoft), s.Align(s.Center))
 }
 
-// segmentedOption is one choice inside a segmentTrack. Selected uses the theme's
-// single selected pair (the same as a settings tab), so "this one is on" looks
-// identical everywhere; grow makes the option share the trough's width.
-func (a *appState) segmentedOption(c *ui.Context, key, label string, selected, grow bool, onClick func()) {
-	option := ui.ButtonBase(c.Key(key)).Height(a.controlHeight()-2*segmentPad).
-		Padding(0, controlPadXDense).Radius(radiusSm).AlignItems(ui.Center).
-		AlignSelf(ui.Center)
-	if grow {
-		option = option.Grow(1)
-	}
-	fill, ink := ui.Transparent, colorTextDim
+// segmentedOption is one choice inside a segmentTrack.
+func (a *appState) segmentedOption(key, label string, selected, grow bool, onClick func()) {
+	fill, ink := s.Transparent, colorTextDim
+	weight := 400
 	if selected {
 		fill, ink = colorSelected, colorSelectedText
+		weight = 500
 	}
-	if option.Pressed() {
-		fill, ink = colorPressed, colorText
-	} else if option.Hovered() && !selected {
-		fill, ink = colorHover, colorText
+	attrs := []s.Attr{
+		s.Height(a.controlHeight() - 2*segmentPad), s.Padding(0, controlPadXDense),
+		s.Radius(radiusSm), s.Align(s.Center), s.AlignSelf(s.Center),
+		s.Background(fill), s.TextColor(ink),
+		s.Pressed(s.Background(colorPressed), s.TextColor(colorText)),
 	}
-	option = option.Background(fill).TextColor(ink)
+	if !selected {
+		attrs = append(attrs, s.Hover(s.Background(colorHover), s.TextColor(colorText)))
+	}
+	if grow {
+		attrs = append(attrs, s.Grow(1))
+	}
+	option := ui.ButtonBase().Key(key).Style(attrs...)
 	option.Children(func() {
-		weight := 400
-		if selected {
-			weight = 500
-		}
-		ui.Text(c, label).FontSize(textSmall).FontWeight(weight).TextColor(ink).SingleLine()
+		ui.Text(label).Style(s.FontSize(textSmall), s.FontWeight(s.Weight(weight)), s.TextColor(ink), s.SingleLine(true))
 	})
-	if option.Clicked() && onClick != nil {
-		onClick()
+	if onClick != nil {
+		option.OnClick(onClick)
 	}
 }
 
-// field is the one text input: the control height, the shared corner, one inset
-// padding and the dark input well. Callers add the placeholder, the invalid
-// state and the width on top.
-func (a *appState) field(c *ui.Context, bind *string) ui.Element {
-	return ui.TextInput(c, bind).Height(a.controlHeight()).Padding(0, fieldPadX).
-		Radius(radiusMd).Background(colorInput).Border(1, colorLine).
-		PlaceholderColor(colorDim)
+// field is the one text input: returns *ui.TextInputElement so callers can set
+// Placeholder, MaxLength, OnSubmit, etc. before calling Style.
+func (a *appState) field(bind *ui.Signal[string]) *ui.TextInputElement {
+	return ui.TextInput(bind)
+}
+
+func (a *appState) fieldStyle(extra ...s.Attr) []s.Attr {
+	attrs := []s.Attr{
+		s.Height(a.controlHeight()), s.Padding(0, fieldPadX), s.Radius(radiusMd),
+		s.Background(colorInput), s.BorderWidth(1), s.BorderColor(colorLine),
+		s.PlaceholderColor(colorDim),
+	}
+	return append(attrs, extra...)
 }
 
 // sectionTitle is a panel or page section heading: 13 DIP, semibold, full ink.
-func (a *appState) sectionTitle(c *ui.Context, label string) {
-	ui.Text(c, label).FontSize(textBody).FontWeight(600).TextColor(colorText).SingleLine()
+func (a *appState) sectionTitle(label string) {
+	ui.Text(label).Style(s.FontSize(textBody), s.FontWeight(600), s.TextColor(colorText), s.SingleLine(true))
 }
 
-// overlineLabel is a quiet group label above a control cluster: 11 DIP,
-// semibold, dim. It is what the settings rail and the console headers use.
-func (a *appState) overlineLabel(c *ui.Context, label string) {
-	ui.Text(c, label).FontSize(textMicro).FontWeight(600).TextColor(colorTextDim).SingleLine()
+// overlineLabel is a quiet group label above a control cluster.
+func (a *appState) overlineLabel(label string) {
+	ui.Text(label).Style(s.FontSize(textMicro), s.FontWeight(600), s.TextColor(colorTextDim), s.SingleLine(true))
 }
 
-// numericReadout is one numeric value beside a slider or stepper: tabular
-// figures, the control label size, right aligned in a fixed width so a column of
-// them lines up.
-func (a *appState) numericReadout(c *ui.Context, text string, width float32) {
-	ui.Text(c, text).Width(width).FontSize(textSmall).FontWeight(500).
-		TextColor(colorTextDim).TextAlign(ui.End).FontFeatures("tnum").SingleLine()
+// numericReadout is one numeric value beside a slider or stepper.
+func (a *appState) numericReadout(text string, width float32) {
+	ui.Text(text).Style(s.Width(width), s.FontSize(textSmall), s.FontWeight(500), s.TextColor(colorTextDim), s.TextAlign(s.End), s.FontFeatures("tnum"), s.SingleLine(true))
 }

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/xswt442-cmd/muxshift/core"
 	"github.com/xswt442-cmd/muxshift/desktop/internal/mediauri"
@@ -77,6 +78,15 @@ func (a *appState) openAddSource() {
 	a.addNoteBad = false
 	a.addSiteText = ""
 	a.siteOpened = false
+	if a.addOpenSig != nil {
+		a.addOpenSig.Set(true)
+	}
+	if a.addSiteTextSig != nil {
+		a.addSiteTextSig.Set("")
+	}
+	if a.importTextSig != nil {
+		a.importTextSig.Set(a.importText)
+	}
 }
 
 // closeAddSource closes the chooser, including the note the attempt left.
@@ -86,6 +96,9 @@ func (a *appState) closeAddSource() {
 	a.addNote = ""
 	a.addNoteBad = false
 	a.siteOpened = false
+	if a.addOpenSig != nil {
+		a.addOpenSig.Set(false)
+	}
 }
 
 // submitAddSource runs the chosen path. Only the media choice reaches the
@@ -267,74 +280,108 @@ func (a *appState) addSubmitLabel() string {
 
 // addSourcePanel draws the chooser inside the dialog's panel. Three buttons,
 // one line under them, one field: the panel explains itself by being short.
-func (a *appState) addSourcePanel(c *ui.Context) {
+func (a *appState) addSourcePanel() {
 	// The website choice needs a browser, and the frame's context owns the only
 	// way to ask for one. Handing it over here keeps the choice usable from the
 	// panel alone, while a test can still put its own opener in place instead.
+	c := ui.Current()
 	a.contextOpenURL = c.OpenURLThen
-	ui.Column(c).Gap(spaceSm).MinWidth(412).MaxWidth(440).Children(func() {
-		ui.Text(c, a.tr("Add a source", "添加来源")).FontSize(textTitle).FontWeight(600).
-			TextColor(colorText)
-		track := a.segmentTrack(c)
-		track.WidthPercent(100).Children(func() {
-			for _, choice := range []addChoice{addChoiceFile, addChoiceMedia, addChoiceSite} {
-				ch := choice
-				a.segmentedOption(c, "add-"+ch.key(), a.addChoiceLabel(ch), a.addChoice == ch, true, func() {
-					a.addChoice = ch
-					a.addNote, a.addNoteBad = "", false
-				})
-			}
+	ui.Column().Style(s.Gap(spaceSm), s.MinWidth(412), s.MaxWidth(440)).Children(func() {
+		ui.Text(a.tr("Add a source", "添加来源")).Style(s.FontSize(textTitle), s.FontWeight(600), s.TextColor(colorText))
+		track := a.segmentTrack().Style(s.Width(s.Percent(100)))
+		track.Children(func() {
+			ui.Dynamic(func() {
+				a.uiRev.Get()
+				for _, choice := range []addChoice{addChoiceFile, addChoiceMedia, addChoiceSite} {
+					ch := choice
+					a.segmentedOption("add-"+ch.key(), a.addChoiceLabel(ch), a.addChoice == ch, true, func() {
+						a.addChoice = ch
+						a.addNote, a.addNoteBad = "", false
+						a.invalidate()
+					})
+				}
+			})
 		})
-		if a.addChoice != addChoiceNone {
-			ui.Text(c, a.addChoiceExplanation(a.addChoice)).FontSize(textMicro).
-				FontWeight(400).TextColor(colorDim).Wrap()
-		}
-		switch a.addChoice {
-		case addChoiceMedia:
-			field := a.field(c, &a.importText).WidthPercent(100).
+		ui.Show(func() bool {
+			a.uiRev.Get()
+			return a.addChoice != addChoiceNone
+		}, func() {
+			ui.Text(func() string {
+				a.uiRev.Get()
+				return a.addChoiceExplanation(a.addChoice)
+			}).Style(s.FontSize(textMicro), s.FontWeight(400), s.TextColor(colorDim))
+		})
+		ui.Show(func() bool {
+			a.uiRev.Get()
+			return a.addChoice == addChoiceMedia
+		}, func() {
+			field := a.field(a.importTextSig).
 				Placeholder(`https://… .m3u8  or  C:\path\file.mp4`).
-				Invalid(a.addNoteBad)
-			if field.Submitted() {
-				a.submitAddSource()
-			}
-			ui.Text(c, a.tr("the media address or file path to read", "要读取的媒体地址或文件路径")).
-				FontSize(textMicro).FontWeight(400).TextColor(colorDim)
-		case addChoiceSite:
-			field := a.field(c, &a.addSiteText).WidthPercent(100).
+				OnSubmit(func() {
+					a.importText = a.importTextSig.Peek()
+					a.submitAddSource()
+				})
+			field.Style(a.fieldStyle(s.Width(s.Percent(100)))...).
+				Invalid(func() bool { a.uiRev.Get(); return a.addNoteBad }).
+				OnChange(func() { a.importText = a.importTextSig.Peek() })
+			ui.Text(a.tr("the media address or file path to read", "要读取的媒体地址或文件路径")).
+				Style(s.FontSize(textMicro), s.FontWeight(400), s.TextColor(colorDim))
+		})
+		ui.Show(func() bool {
+			a.uiRev.Get()
+			return a.addChoice == addChoiceSite
+		}, func() {
+			field := a.field(a.addSiteTextSig).
 				Placeholder("https://example.com/watch?v=…").
-				Invalid(a.addNoteBad)
-			if field.Submitted() {
-				a.submitAddSource()
-			}
-			ui.Text(c, a.tr("the page to open in your browser", "要在浏览器里打开的页面")).
-				FontSize(textMicro).FontWeight(400).TextColor(colorDim)
-		}
-		if a.addNote != "" {
-			tone := colorTextDim
-			if a.addNoteBad {
-				tone = colorBad
-			}
-			ui.Text(c, a.addNote).FontSize(textMicro).FontWeight(400).TextColor(tone).Wrap()
-		}
-		ui.Row(c).Gap(spaceSm).WidthPercent(100).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Grow(1)
-			a.secondaryButton(c, "add-cancel", a.tr("Cancel", "取消"), 88, true, func() {
+				OnSubmit(func() {
+					a.addSiteText = a.addSiteTextSig.Peek()
+					a.submitAddSource()
+				})
+			field.Style(a.fieldStyle(s.Width(s.Percent(100)))...).
+				Invalid(func() bool { a.uiRev.Get(); return a.addNoteBad }).
+				OnChange(func() { a.addSiteText = a.addSiteTextSig.Peek() })
+			ui.Text(a.tr("the page to open in your browser", "要在浏览器里打开的页面")).
+				Style(s.FontSize(textMicro), s.FontWeight(400), s.TextColor(colorDim))
+		})
+		ui.Show(func() bool {
+			a.uiRev.Get()
+			return a.addNote != ""
+		}, func() {
+			ui.Text(func() string {
+				a.uiRev.Get()
+				return a.addNote
+			}).Style(s.FontSize(textMicro), s.FontWeight(400), s.TextColor(func() s.Color {
+				a.uiRev.Get()
+				if a.addNoteBad {
+					return colorBad
+				}
+				return colorTextDim
+			}))
+		})
+		ui.Row().Style(s.Gap(spaceSm), s.Width(s.Percent(100)), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Grow(1))
+			a.secondaryButton("add-cancel", a.tr("Cancel", "取消"), 88, true, func() {
 				a.closeAddSource()
 			})
-			enabled := a.addChoice != addChoiceNone
-			submit := a.primaryButton(c, "add-submit", a.addSubmitLabel(), 116, enabled, func() {
-				a.submitAddSource()
+			ui.Dynamic(func() {
+				a.uiRev.Get()
+				enabled := a.addChoice != addChoiceNone
+				submit := a.primaryButton("add-submit", a.addSubmitLabel(), 116, enabled, func() {
+					a.importText = a.importTextSig.Peek()
+					a.addSiteText = a.addSiteTextSig.Peek()
+					a.submitAddSource()
+				})
+				switch a.addChoice {
+				case addChoiceMedia:
+					submit.Tooltip(a.tr("Add media", "添加媒体"))
+				case addChoiceSite:
+					submit.Tooltip(a.tr("Open in browser", "在浏览器打开"))
+				case addChoiceFile:
+					submit.Tooltip(a.tr("open the desktop file picker", "打开系统文件选择器"))
+				default:
+					submit.Tooltip(a.tr("Choose a source type first", "请先选择来源类型"))
+				}
 			})
-			switch a.addChoice {
-			case addChoiceMedia:
-				submit.Tooltip(a.tr("Add media", "添加媒体"))
-			case addChoiceSite:
-				submit.Tooltip(a.tr("Open in browser", "在浏览器打开"))
-			case addChoiceFile:
-				submit.Tooltip(a.tr("open the desktop file picker", "打开系统文件选择器"))
-			default:
-				submit.Tooltip(a.tr("Choose a source type first", "请先选择来源类型"))
-			}
 		})
 	})
 }

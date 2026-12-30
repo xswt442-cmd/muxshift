@@ -396,7 +396,7 @@ func desktopGoSource(t tokens, source string) ([]byte, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "// Code generated from %s by tools/designtokens. DO NOT EDIT.\n\n", source)
 	b.WriteString("package main\n\n")
-	b.WriteString("import \"github.com/egoist/mygo/ui\"\n\n")
+	b.WriteString("import \"github.com/egoist/mygo/style\"\n\n")
 	b.WriteString("var midnightPalette = palette{\n")
 	fmt.Fprintf(&b, "\tname: %s, label: %s, labelZH: %s, dark: %t,\n",
 		strconv.Quote(midnight.Name), strconv.Quote(midnight.Label), strconv.Quote(midnight.LabelZH), midnight.Dark)
@@ -432,9 +432,9 @@ func goColorExpression(value themeColor) (string, error) {
 		return "", err
 	}
 	if value.Alpha == 0 {
-		return fmt.Sprintf("ui.Hex(%s)", strconv.Quote(value.Hex)), nil
+		return fmt.Sprintf("style.Hex(%s)", strconv.Quote(value.Hex)), nil
 	}
-	return fmt.Sprintf("ui.RGBA(%d, %d, %d, %s)", r, g, b, trim(value.Alpha)), nil
+	return fmt.Sprintf("style.RGBA(%d, %d, %d, %s)", r, g, b, trim(value.Alpha)), nil
 }
 
 func header(source string) string {

@@ -3,8 +3,8 @@ package main
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/xswt442-cmd/muxshift/core"
 )
 
@@ -27,7 +27,7 @@ func (a *appState) sceneLabelText() string {
 // shortcuts at the bottom.
 // sourceDot is the colour of the state mark: red for a source that failed,
 // pale for one that has no player yet, green once it is on the stage.
-func (a *appState) sourceDot(it *item) ui.Color {
+func (a *appState) sourceDot(it *item) s.Color {
 	switch {
 	case it.openErr != nil:
 		return colorBad
@@ -43,25 +43,30 @@ func (a *appState) sourceDot(it *item) ui.Color {
 // a row inside the scene column and a card on the Sources page — but the state
 // mark, the name and the second line are the same code in both, so the two
 // views cannot drift apart.
-func (a *appState) sourceEntry(c *ui.Context, it *item, index int, compact bool, placement ...map[*item]bool) {
+func (a *appState) sourceEntry(it *item, index int, compact bool, placement ...map[*item]bool) {
 	active := a.selected == itemKey(it)
-	c.Key("source-row-" + string(itemKey(it)))
-	row := ui.Row(c).WidthPercent(100).Gap(spaceXs).AlignItems(ui.Center)
+	attrs := []s.Attr{s.Width(s.Percent(100)), s.Gap(spaceXs), s.Align(s.Center)}
 	if compact {
-		row = row.Height(a.rowHeight()).Padding(0, 10).Radius(radiusMd).
-			OnClick(func() { a.selectStageSource(it) })
-		fill := colorRow
-		if row.Pressed() {
-			fill = colorPressed
-		} else if active {
-			fill = colorSelected
-		} else if row.Hovered() {
-			fill = colorHover
+		baseFill := colorRow
+		if active {
+			baseFill = colorSelected
 		}
-		row = row.Background(fill).Border(1, colorRowEdge)
+		attrs = append(attrs,
+			s.Height(func() s.Length { a.uiRev.Get(); return s.Px(a.rowHeight()) }),
+			s.Padding(0, 10), s.Radius(radiusMd),
+			s.Background(baseFill), s.BorderWidth(1), s.BorderColor(colorRowEdge),
+			s.Hover(s.Background(colorHover)),
+			s.Pressed(s.Background(colorPressed)),
+		)
 	} else {
-		row = row.Wrap().Gap(spaceSm).Padding(spaceSm, spaceMd).Radius(radiusCard).
-			Background(colorPanel).Border(1, colorLineSoft)
+		attrs = append(attrs,
+			s.Wrap(true), s.Gap(spaceSm), s.Padding(spaceSm, spaceMd), s.Radius(radiusCard),
+			s.Background(colorPanel), s.BorderWidth(1), s.BorderColor(colorLineSoft),
+		)
+	}
+	row := ui.Row().Key("source-row-" + string(itemKey(it))).Style(attrs...)
+	if compact {
+		row.OnClick(func() { a.selectStageSource(it) })
 	}
 	nameSize := textBody
 	subSize := textMicro
@@ -71,76 +76,81 @@ func (a *appState) sourceEntry(c *ui.Context, it *item, index int, compact bool,
 	}
 	row.Children(func() {
 		if !compact {
-			ui.Text(c, itoa(index+1)).FontSize(textMicro).TextColor(colorDim).
-				Width(16).FontFeatures("tnum")
+			ui.Text(itoa(index+1)).Style(s.FontSize(textMicro), s.TextColor(colorDim), s.Width(16), s.FontFeatures("tnum"))
 		}
-		ui.Column(c).Grow(1).MinWidth(0).Gap(0).Children(func() {
-			ui.Row(c).Gap(spaceSm).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Width(5).Height(5).Radius(2.5).Background(a.sourceDot(it))
-				ui.Text(c, sourceDisplayName(it)).FontSize(nameSize).FontWeight(nameWeight).
-					TextColor(colorText).SingleLine()
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(0)).Children(func() {
+			ui.Row().Style(s.Gap(spaceSm), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.Width(5), s.Height(5), s.Radius(2.5), s.Background(func() s.Color { a.uiRev.Get(); return a.sourceDot(it) }))
+				ui.Text(sourceDisplayName(it)).Style(s.FontSize(nameSize), s.FontWeight(s.Weight(nameWeight)), s.TextColor(colorText), s.SingleLine(true))
 				if !compact {
-					a.sourceMarks(c, it)
+					a.sourceMarks(it)
 				}
 			})
 			factsText := a.sourceSub(it)
+			factsAttrs := []s.Attr{s.FontSize(subSize), s.FontWeight(400), s.TextColor(colorDim), s.SingleLine(true)}
 			if compact {
 				factsText = a.sourceRowStatus(it, placement)
-				c.Key("source-state-" + string(itemKey(it)))
+				factsAttrs = append(factsAttrs, s.PaddingStart(13))
 			}
-			facts := ui.Text(c, factsText).FontSize(subSize).FontWeight(400).
-				TextColor(colorDim).SingleLine()
+			facts := ui.Text(factsText).Style(factsAttrs...)
 			if compact {
-				facts.PaddingStart(13).Tooltip(factsText)
+				facts.Key("source-state-" + string(itemKey(it))).Tooltip(factsText)
 			}
 		})
 		if compact {
-			a.sourceCompactActions(c, it, index)
+			a.sourceCompactActions(it, index)
 			return
 		}
-		a.sourceActions(c, it, index)
+		a.sourceActions(it, index)
 	})
 	if compact && it.openErr != nil {
-		ui.Row(c).WidthPercent(100).Wrap().Gap(spaceXs).AlignItems(ui.Center).Children(func() {
-			if ui.Button(c.Key("compact-retry-"+string(itemKey(it))), a.tr("Retry", "重试")).
-				Height(24).Disabled(a.importing != "").Clicked() {
+		ui.Row().Style(s.Width(s.Percent(100)), s.Wrap(true), s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
+			ui.Button(a.tr("Retry", "重试")).Key("compact-retry-" + string(itemKey(it))).
+				Style(s.Height(24)).Disabled(a.importing != "").OnClick(func() {
 				a.setSelectedSource(itemKey(it))
 				a.runCommand(command{Kind: commandRetry, Source: itemKey(it)})
-			}
-			if ui.Button(c.Key("compact-reselect-"+string(itemKey(it))), a.tr("Choose address", "重新选择地址")).
-				Height(24).Clicked() {
+			})
+			ui.Button(a.tr("Choose address", "重新选择地址")).Key("compact-reselect-" + string(itemKey(it))).
+				Style(s.Height(24)).OnClick(func() {
 				a.setSelectedSource(itemKey(it))
 				a.reselectSource = itemKey(it)
 				a.reselectText = ""
 				a.reselectProblem = ""
-			}
-			if ui.Button(c.Key("compact-remove-"+string(itemKey(it))), a.tr("Remove", "移除")).
-				Height(24).Clicked() {
+				a.reselectTextSig.Set("")
+				a.invalidate()
+			})
+			ui.Button(a.tr("Remove", "移除")).Key("compact-remove-" + string(itemKey(it))).
+				Style(s.Height(24)).OnClick(func() {
 				a.unlinkStageMember(it)
-			}
+			})
 		})
 	}
 	if compact && a.reselectSource == itemKey(it) {
-		ui.Row(c).WidthPercent(100).Gap(spaceXs).AlignItems(ui.Center).Children(func() {
-			c.Key("compact-reselect-input-" + string(itemKey(it)))
-			field := a.field(c, &a.reselectText).Grow(1).
+		submit := func() {
+			a.reselectText = a.reselectTextSig.Peek()
+			if strings.TrimSpace(a.reselectText) != "" && a.importing == "" {
+				a.submitReselect(itemKey(it))
+			}
+		}
+		ui.Row().Style(s.Width(s.Percent(100)), s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
+			a.field(a.reselectTextSig).
 				Placeholder(`https://… .m3u8  or  C:\path\file.mp4`).
-				Description(a.tr("Choose an address for ", "为此来源选择地址：") + sourceDisplayName(it))
-			submit := field.Submitted()
-			if ui.Button(c.Key("compact-reselect-cancel"), a.tr("Cancel", "取消")).Height(26).Clicked() {
+				OnSubmit(submit).
+				Key("compact-reselect-input-" + string(itemKey(it))).
+				Style(a.fieldStyle(s.Grow(1))...).
+				Description(a.tr("Choose an address for ", "为此来源选择地址：") + sourceDisplayName(it)).
+				OnChange(func() { a.reselectText = a.reselectTextSig.Peek() })
+			ui.Button(a.tr("Cancel", "取消")).Key("compact-reselect-cancel").Style(s.Height(26)).OnClick(func() {
 				a.reselectSource = ""
 				a.reselectText = ""
 				a.reselectProblem = ""
-			}
-			if ui.Button(c.Key("compact-reselect-apply"), a.tr("Use address", "使用地址")).Height(26).Clicked() {
-				submit = true
-			}
-			if submit && strings.TrimSpace(a.reselectText) != "" && a.importing == "" {
-				a.submitReselect(itemKey(it))
-			}
+				a.reselectTextSig.Set("")
+				a.invalidate()
+			})
+			ui.Button(a.tr("Use address", "使用地址")).Key("compact-reselect-apply").Style(s.Height(26)).OnClick(submit)
 		})
-		if a.reselectSource == itemKey(it) && a.reselectProblem != "" {
-			ui.Text(c, a.reselectProblem).FontSize(textMicro).TextColor(colorBad).Wrap()
+		if a.reselectProblem != "" {
+			ui.Text(a.reselectProblem).Style(s.FontSize(textMicro), s.TextColor(colorBad))
 		}
 	}
 }
@@ -168,37 +178,37 @@ func (a *appState) sourceRowStatus(it *item, placement []map[*item]bool) string 
 }
 
 // sourceMarks says, in a card, what the source contributes to the scene.
-func (a *appState) sourceMarks(c *ui.Context, it *item) {
+func (a *appState) sourceMarks(it *item) {
 	if it.openErr != nil {
-		pill(c, a.tr("error", "错误"), colorBad, false)
+		pill(a.tr("error", "错误"), colorBad, false)
 		return
 	}
 	if it.video != "" {
-		pill(c, "PICTURE", colorAccent, false)
+		pill("PICTURE", colorAccent, false)
 	}
 	if it.audio != "" {
-		pill(c, "SOUND", colorSound, false)
+		pill("SOUND", colorSound, false)
 	}
 }
 
-func (a *appState) sourceCompactActions(c *ui.Context, it *item, index int) {
+func (a *appState) sourceCompactActions(it *item, index int) {
 	key := string(itemKey(it))
 	if player := it.outputPlayer(); player != nil {
-		kind, icon, label := commandSourcePlay, lucide.Play(), a.tr("Play", "播放")
+		kind, icon, label := commandSourcePlay, iconPlay(), a.tr("Play", "播放")
 		if player.Playing() {
-			kind, icon, label = commandSourcePause, lucide.Pause(), a.tr("Pause", "暂停")
+			kind, icon, label = commandSourcePause, iconPause(), a.tr("Pause", "暂停")
 		}
 		if a.sourceInExplicitGroup(it) {
-			ui.Icon(c, icon).Size(16, 16).TextColor(colorDim).
+			ui.Icon(icon).Style(s.Width(16), s.Height(16), s.TextColor(colorDim)).
 				Tooltip(a.tr("Play or pause the whole sync group", "这一路随同步组播放或暂停"))
 		} else {
-			a.quietIconButton(c, "source-play-"+key, icon, label, colorTextDim, func() {
+			a.quietIconButton("source-play-"+key, icon, label, colorTextDim, func() {
 				a.runCommand(command{Kind: kind, Source: itemKey(it)})
 			})
 		}
 	}
 	if it.source.ID != "" && it.player != nil && it.shown {
-		a.quietIconButton(c, "source-primary-"+key, lucide.Crosshair(),
+		a.quietIconButton("source-primary-"+key, iconCrosshair(),
 			a.tr("Make this the primary picture", "设为主画面"), colorTextDim, func() {
 				a.runCommand(command{Kind: commandPrimary, Source: itemKey(it)})
 			})
@@ -207,14 +217,14 @@ func (a *appState) sourceCompactActions(c *ui.Context, it *item, index int) {
 			if a.stageLocked(it.source.ID) {
 				label, tint = a.tr("Unlock position", "解锁摆位"), colorAccent
 			}
-			a.quietIconButton(c, "source-lock-"+key, lucide.Lock(), label, tint, func() {
+			a.quietIconButton("source-lock-"+key, iconLock(), label, tint, func() {
 				a.toggleStageLock(it.source.ID)
 			})
 		}
 	}
-	a.sourceRenameButton(c, it)
+	a.sourceRenameButton(it)
 	if it.video != "" || it.canRestoreOnDemand() || a.pictureRequested(it) {
-		a.quietIconButton(c, "source-visible-"+key, a.eyeIcon(it), a.eyeTip(it), a.eyeTint(it), func() {
+		a.quietIconButton("source-visible-"+key, a.eyeIcon(it), a.eyeTip(it), a.eyeTint(it), func() {
 			a.setSelectedSource(itemKey(it))
 			a.toggleVideo(index)
 		})
@@ -223,91 +233,91 @@ func (a *appState) sourceCompactActions(c *ui.Context, it *item, index int) {
 
 // sourceRenameButton is the pencil each source row carries, so a person can give
 // a source their own name without leaving the list.
-func (a *appState) sourceRenameButton(c *ui.Context, it *item) {
+func (a *appState) sourceRenameButton(it *item) {
 	if it.source.ID == "" {
 		return
 	}
-	a.quietIconButton(c, "sc-rename-"+string(itemKey(it)), lucide.Pencil(),
+	a.quietIconButton("sc-rename-"+string(itemKey(it)), iconPencil(),
 		a.tr("Rename", "重命名"), colorDim, func() {
 			a.openRenameSource(it.source.ID)
 		})
 }
 
 // sourceActions is the card density's control row.
-func (a *appState) sourceActions(c *ui.Context, it *item, index int) {
-	ui.Row(c).Gap(spaceXs).Children(func() {
-		if it.source.ID != "" && ui.Button(c.Key("card-rename-"+string(itemKey(it))), a.tr("Rename", "重命名")).Height(28).Clicked() {
-			a.openRenameSource(it.source.ID)
+func (a *appState) sourceActions(it *item, index int) {
+	ui.Row().Style(s.Gap(spaceXs)).Children(func() {
+		if it.source.ID != "" {
+			ui.Button(a.tr("Rename", "重命名")).Key("card-rename-"+string(itemKey(it))).Style(s.Height(28)).OnClick(func() {
+				a.openRenameSource(it.source.ID)
+			})
 		}
 		show := a.tr("Hide", "隐藏")
 		if !it.shown {
 			show = a.tr("Show", "显示")
 		}
-		if ui.Button(c.Key("card-show-"+string(itemKey(it))), show).Height(28).Clicked() {
+		ui.Button(show).Key("card-show-" + string(itemKey(it))).Style(s.Height(28)).OnClick(func() {
 			a.toggleVideo(index)
-		}
-		if ui.Button(c.Key("card-hear-"+string(itemKey(it))), a.tr("Hear", "试听")).Height(28).Clicked() {
+		})
+		ui.Button(a.tr("Hear", "试听")).Key("card-hear-" + string(itemKey(it))).Style(s.Height(28)).OnClick(func() {
 			a.selectAudio(it)
-		}
+		})
 		if it.audio != "" {
-			if ui.Button(c.Key("card-allow-"+string(it.source.ID)), a.shortAllowLabel(it)).Height(28).Clicked() {
+			ui.Button(a.shortAllowLabel(it)).Key("card-allow-" + string(it.source.ID)).Style(s.Height(28)).OnClick(func() {
 				a.runCommand(command{Kind: commandAllow, Source: it.source.ID})
-			}
+			})
 		}
 		if it.openErr != nil {
-			if ui.Button(c.Key("card-retry-"+string(itemKey(it))), a.tr("Retry", "重试")).Height(28).Clicked() {
+			ui.Button(a.tr("Retry", "重试")).Key("card-retry-" + string(itemKey(it))).Style(s.Height(28)).OnClick(func() {
 				a.runCommand(command{Kind: commandRetry, Source: itemKey(it)})
-			}
-			if ui.Button(c.Key("card-reselect-"+string(itemKey(it))), a.tr("Choose address", "重新选择地址")).Height(28).Clicked() {
+			})
+			ui.Button(a.tr("Choose address", "重新选择地址")).Key("card-reselect-" + string(itemKey(it))).Style(s.Height(28)).OnClick(func() {
 				a.setSelectedSource(itemKey(it))
 				a.reselectSource = itemKey(it)
 				a.reselectText = ""
 				a.reselectProblem = ""
 				a.invalidate()
-			}
+			})
 		}
-		if ui.Button(c.Key("card-remove-"+string(itemKey(it))), a.tr("Remove", "移除")).Height(28).Clicked() {
+		ui.Button(a.tr("Remove", "移除")).Key("card-remove-" + string(itemKey(it))).Style(s.Height(28)).OnClick(func() {
 			a.unlinkStageMember(it)
-		}
+		})
 	})
 }
 
 // sceneColumnBody draws the left rail. Expanded it shows the scene, the source
 // list and the way into settings; folded it becomes a strip of icons, because
 // Chinese labels do not fit a 64 pixel rail (see the console prototype).
-func (a *appState) sceneColumnBody(c *ui.Context, expanded bool) {
-	ui.Column(c).Fill().WidthPercent(100).HeightPercent(100).AlignItems(ui.Stretch).
+func (a *appState) sceneColumnBody(expanded bool) {
+	ui.Column().Style(s.Width(s.Percent(100)), s.Height(s.Percent(100)), s.Align(s.Stretch)).
 		Children(func() {
 			if !expanded {
-				ui.Column(c).WidthPercent(100).Padding(spaceXs, spaceSm).Gap(spaceXs).
-					AlignItems(ui.Center).Children(func() {
-					if ui.Button(c.Key("rail-add"), "＋").Width(28).Height(26).
-						Tooltip(a.tr("add a source", "添加来源")).Clicked() {
+				ui.Column().Style(s.Width(s.Percent(100)), s.Padding(spaceXs, spaceSm), s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
+					ui.Button("＋").Key("rail-add").Style(s.Width(28), s.Height(26)).
+						Tooltip(a.tr("add a source", "添加来源")).OnClick(func() {
 						a.openAddSource()
-					}
+					})
 					for _, it := range a.items {
 						if !a.isStageMember(it) {
 							continue
 						}
-						if ui.Button(c.Key("rail-src-"+string(itemKey(it))), "▢").Width(28).Height(26).
-							Tooltip(sourceDisplayName(it)).Clicked() {
+						ui.Button("▢").Key("rail-src-"+string(itemKey(it))).Style(s.Width(28), s.Height(26)).
+							Tooltip(sourceDisplayName(it)).OnClick(func() {
 							a.setSelectedSource(itemKey(it))
 							a.invalidate()
-						}
+						})
 						if it.shown {
-							ui.Box(c).Width(6).Height(6).Radius(3).Background(colorAccent)
+							ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(colorAccent))
 						}
 					}
 				})
 				return
 			}
-			ui.Row(c).Padding(spaceSm, 18).Gap(spaceXs).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, a.tr("Scene", "场景")).FontSize(textCaption).FontWeight(600).
-					TextColor(colorTextDim)
-				ui.Box(c).Grow(1)
+			ui.Row().Style(s.Padding(spaceSm, 18), s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
+				ui.Text(a.tr("Scene", "场景")).Style(s.FontSize(textCaption), s.FontWeight(600), s.TextColor(colorTextDim))
+				ui.Box().Style(s.Grow(1))
 			})
-			a.sceneList(c)
-			ui.Box(c).Fill().Grow(1).MinHeight(0)
+			a.sceneList()
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0))
 		})
 }
 
@@ -315,60 +325,56 @@ func (a *appState) sceneColumnBody(c *ui.Context, expanded bool) {
 // dot, a press switches to it, and the cross removes it when more than one is
 // left. A scene is where a different arrangement of the same sources lives, so
 // the list is the only place that can bring one forward.
-func (a *appState) sceneList(c *ui.Context) {
+func (a *appState) sceneList() {
 	scenes := a.session.Scenes()
-	ui.Column(c).WidthPercent(100).Gap(spaceXs).Padding(0, spaceSm).Children(func() {
+	ui.Column().Style(s.Width(s.Percent(100)), s.Gap(spaceXs), s.Padding(0, spaceSm)).Children(func() {
 		for i, scene := range scenes {
 			sc := scene
 			current := sc.ID == a.scene
-			row := ui.Row(c).WidthPercent(100).Height(36).Padding(0, 10).Gap(spaceSm).
-				AlignItems(ui.Center).Radius(radiusMd).
-				OnClick(func() { a.selectScene(sc.ID) })
-			row = row.Background(stateFill(row.Hovered(), row.Pressed(), current))
+			baseFill := s.Transparent
+			barFill := s.Transparent
+			labelInk := colorTextDim
+			if current {
+				baseFill = colorSelected
+				barFill = colorSelectedText
+				labelInk = colorSelectedText
+			}
+			row := ui.Row().Style(
+				s.Width(s.Percent(100)), s.Height(36), s.Padding(0, 10), s.Gap(spaceSm), s.Align(s.Center), s.Radius(radiusMd),
+				s.Background(baseFill),
+				s.Hover(s.Background(colorHover)),
+				s.Pressed(s.Background(colorPressed)),
+			).OnClick(func() { a.selectScene(sc.ID) })
 			row.Children(func() {
-				bar := ui.Box(c).Width(2).Height(14).Radius(1).Background(ui.Transparent)
-				if current {
-					bar = bar.Background(colorSelectedText)
-				}
-				label := ui.Text(c, a.sceneDisplayName(sc, i)).FontSize(textBody).
-					FontWeight(500)
-				if current {
-					label = label.TextColor(colorSelectedText)
-				} else {
-					label = label.TextColor(colorTextDim)
-				}
-				ui.Box(c).Grow(1)
-				ui.Text(c, itoa(len(sc.Video))).FontSize(textMicro).TextColor(colorDim).
-					FontFeatures("tnum")
-				a.iconButton(c, "scene-rename-"+string(sc.ID), lucide.Pencil(),
+				ui.Box().Style(s.Width(2), s.Height(14), s.Radius(1), s.Background(barFill))
+				ui.Text(a.sceneDisplayName(sc, i)).Style(s.FontSize(textBody), s.FontWeight(500), s.TextColor(labelInk))
+				ui.Box().Style(s.Grow(1))
+				ui.Text(itoa(len(sc.Video))).Style(s.FontSize(textMicro), s.TextColor(colorDim), s.FontFeatures("tnum"))
+				a.iconButton("scene-rename-"+string(sc.ID), iconPencil(),
 					a.tr("rename this scene", "重命名这个场景"), false, func() {
 						a.openRenameScene(sc.ID)
 					})
 				if len(scenes) > 1 {
-					a.iconButton(c, "scene-drop-"+string(sc.ID), lucide.X(),
+					a.iconButton("scene-drop-"+string(sc.ID), iconX(),
 						a.tr("remove this scene", "删除这个场景"), false, func() {
 							a.removeScene(sc.ID)
 						})
 				}
 			})
 		}
-		// A new scene is a row like the others, not a filled button under
-		// them: it is the same kind of thing, so it looks the same.
-		add := ui.ButtonBase(c.Key("scene-add")).WidthPercent(100).Height(36).
-			Padding(0, 10).Gap(spaceSm).Justify(ui.Start).Radius(radiusMd)
-		add = add.Background(stateFill(add.Hovered(), add.Pressed(), false))
-		ink := colorTextDim
-		if add.Hovered() {
-			ink = colorText
-		}
-		add = add.TextColor(ink)
+		add := ui.ButtonBase().Key("scene-add").Style(
+			s.Width(s.Percent(100)), s.Height(36), s.Padding(0, 10), s.Gap(spaceSm), s.Justify(s.Start), s.Radius(radiusMd),
+			s.Background(s.Transparent), s.TextColor(colorTextDim),
+			s.Hover(s.Background(colorHover), s.TextColor(colorText)),
+			s.Pressed(s.Background(colorPressed), s.TextColor(colorText)),
+		)
 		add.Children(func() {
-			ui.Icon(c, lucide.Plus()).Size(16, 16)
-			ui.Text(c, a.tr("Add scene", "添加场景")).FontSize(textBody).FontWeight(500).TextColor(ink)
+			ui.Icon(iconPlus()).Style(s.Width(16), s.Height(16))
+			ui.Text(a.tr("Add scene", "添加场景")).Style(s.FontSize(textBody), s.FontWeight(500))
 		})
-		if add.Clicked() {
+		add.OnClick(func() {
 			a.addScene()
-		}
+		})
 	})
 }
 
@@ -456,19 +462,18 @@ func (a *appState) removeScene(id core.SceneID) {
 
 // sceneRow is the single-line scene label used where only the current scene
 // matters, such as the stage's own caption.
-func (a *appState) sceneRow(c *ui.Context) {
-	ui.Row(c).WidthPercent(100).Height(38).Padding(0, spaceMd).Gap(spaceXs).
-		AlignItems(ui.Center).Background(colorPanel2).Children(func() {
-		ui.Box(c).Width(6).Height(6).Radius(3).Background(colorAccent)
-		ui.Text(c, a.sceneLabelText()).FontSize(textBody).TextColor(colorText).SingleLine()
-		ui.Box(c).Grow(1)
+func (a *appState) sceneRow() {
+	ui.Row().Style(s.Width(s.Percent(100)), s.Height(38), s.Padding(0, spaceMd), s.Gap(spaceXs), s.Align(s.Center), s.Background(colorPanel2)).Children(func() {
+		ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(colorAccent))
+		ui.Text(a.sceneLabelText()).Style(s.FontSize(textBody), s.TextColor(colorText), s.SingleLine(true))
+		ui.Box().Style(s.Grow(1))
 		members := 0
 		for _, it := range a.items {
 			if a.isStageMember(it) {
 				members++
 			}
 		}
-		ui.Text(c, itoa(members)).FontSize(textMicro).TextColor(colorDim)
+		ui.Text(itoa(members)).Style(s.FontSize(textMicro), s.TextColor(colorDim))
 	})
 }
 
@@ -493,14 +498,8 @@ func (a *appState) sourceSub(it *item) string {
 	return clock(player.Position()) + " / " + clock(player.Duration())
 }
 
-// preview is the stage page in the middle column: the layout switches, the
-// picture, and the transport under it.
-func (a *appState) preview(c *ui.Context, width, height float32) {
-	// The P16 shell has one rail on the left and no properties column on the
-	// right, so the picture may use everything after the rail and its gap.
-	// Subtracting a right column that is no longer drawn was what kept the
-	// canvas at half the window.
-	available := width
+func (a *appState) previewDimensions(width, height float32) (available, pictureWidth, pictureCap float32) {
+	available = width
 	if width >= 900 {
 		rail := a.navWidth
 		if rail <= 0 {
@@ -514,14 +513,10 @@ func (a *appState) preview(c *ui.Context, width, height float32) {
 	if available < 320 {
 		available = 320
 	}
-	// The picture keeps 16:9 before anything else, and never grows taller than
-	// the room left after the bar, the transport and the status line.
-	pictureCap := available * 9 / 16
+	pictureCap = available * 9 / 16
 	if !a.editingShell {
 		pictureCap = height
 	}
-	// The console takes its own height out of the window; the picture must not
-	// be measured against the whole window or it is drawn under the dock.
 	room := height
 	if a.editingShell {
 		room = height - a.barHeight() - a.statusBarHeight() - 44 - 12
@@ -540,70 +535,93 @@ func (a *appState) preview(c *ui.Context, width, height float32) {
 			pictureCap = room
 		}
 	}
-	// The picture is 16:9, so the box that holds it is too. Without this the
-	// box takes the whole width and the video is letterboxed inside it, which
-	// reads as two dead columns rather than as a picture with room around it.
-	pictureWidth := pictureCap * 16 / 9
+	pictureWidth = pictureCap * 16 / 9
 	if pictureWidth > width {
 		pictureWidth = width
 		pictureCap = width * 9 / 16
 	}
-	ui.Column(c).WidthPercent(100).Grow(1).Children(func() {
-		ui.Box(c).Grow(1)
-		ui.Row(c).WidthPercent(100).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Grow(1)
-			ui.Box(c).Width(pictureWidth).Height(pictureCap).MaxHeight(pictureCap).
-				Border(1, colorLineSoft).Children(func() {
-				a.stage(c)
-				if a.firstShown() != nil {
-					a.stageCorner(c)
-				}
+	return available, pictureWidth, pictureCap
+}
+
+// preview is the stage page in the middle column: the picture and transport.
+func (a *appState) preview(sizeReader ui.Reader[ui.Size]) {
+	ui.Column().Style(s.Width(s.Percent(100)), s.Grow(1)).Children(func() {
+		ui.Box().Style(s.Grow(1))
+		ui.Row().Style(s.Width(s.Percent(100)), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Grow(1))
+			ui.Box().Style(s.Dynamic(func() s.Attr {
+				a.uiRev.Get()
+				sz := sizeReader.Get()
+				_ = a.dockHeightSig.Get()
+				_ = a.dockUpSig.Get()
+				_ = a.navWidthSig.Get()
+				_ = a.navUpSig.Get()
+				_, pw, ph := a.previewDimensions(sz.Width, sz.Height)
+				return s.Of(s.Width(pw), s.Height(ph), s.MaxHeight(ph), s.BorderWidth(1), s.BorderColor(colorLineSoft))
+			})).Children(func() {
+				a.stage()
+				ui.Dynamic(func() {
+					a.uiRev.Get()
+					_ = sizeReader.Get()
+					if a.firstShown() != nil {
+						a.stageCorner()
+					}
+				})
 			})
-			ui.Box(c).Grow(1)
+			ui.Box().Style(s.Grow(1))
 		})
-		ui.Box(c).Grow(1)
+		ui.Box().Style(s.Grow(1))
 	})
-	a.transportBar(c, available)
-	if a.webView != nil {
-		ui.Column(c).Height(300).Children(func() {
-			ui.WebView(c, a.webView).Grow(1)
+	ui.Dynamic(func() {
+		a.uiRev.Get()
+		sz := sizeReader.Get()
+		_ = a.navWidthSig.Get()
+		_ = a.navUpSig.Get()
+		avail, _, _ := a.previewDimensions(sz.Width, sz.Height)
+		a.transportBar(avail)
+	})
+	ui.Show(func() bool {
+		a.uiRev.Get()
+		return a.webView != nil
+	}, func() {
+		ui.Column().Style(s.Height(300)).Children(func() {
+			ui.WebView(a.webView).Style(s.Grow(1))
 		})
-	}
+	})
 }
 
 // stageCorner is the small cluster in the picture's top-right corner: the
 // working controls that belong to the picture itself. They are icons because
 // five words over a picture is what this window is trying not to be, and the
 // tooltip carries the name for anyone who needs it.
-func (a *appState) stageCorner(c *ui.Context) {
-	ui.Row(c).Absolute().Top(spaceSm).Right(spaceSm).Gap(2).AlignItems(ui.Center).
-		Padding(spaceXs, spaceXs).Radius(radiusLg).Background(colorPanel2).
-		Border(1, colorLineSoft).Shadow(0, 8, 24, 0, shadowFloat).Children(func() {
+func (a *appState) stageCorner() {
+	ui.Row().Style(s.Position(s.Absolute), s.Top(spaceSm), s.Right(spaceSm), s.Gap(2), s.Align(s.Center), s.Padding(spaceXs, spaceXs), s.Radius(radiusLg), s.Background(colorPanel2), s.BorderWidth(1), s.BorderColor(colorLineSoft), s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: shadowFloat})).Children(func() {
 		next := a.layout.next()
-		a.iconButtonSized(c, "corner-layout", lucide.Grid2x2(),
+		a.iconButtonSized("corner-layout", iconGrid2x2(),
 			a.tr("layout: ", "布局：")+a.layoutLabel(a.layout)+a.tr(" → next ", "，下一个：")+a.layoutLabel(next),
 			30, colorText, false, func() { a.setLayout(next) })
 		editInk := colorText
 		if a.editMode {
 			editInk = colorAccent
 		}
-		a.iconButtonSized(c, "corner-edit", lucide.Move(),
+		a.iconButtonSized("corner-edit", iconMove(),
 			a.tr("edit the picture's place", "编辑画面位置"), 30, editInk, a.editMode, a.toggleStageEdit)
-		ui.Box(c).Width(1).Height(18).Background(colorLineSoft)
-		a.iconButtonSized(c, "corner-cinema", lucide.MonitorPlay(),
+		ui.Box().Style(s.Width(1), s.Height(18), s.Background(colorLineSoft))
+		a.iconButtonSized("corner-cinema", iconMonitorPlay(),
 			a.tr("watch in cinema", "沉浸观看"), 30, colorText, false, func() {
 				a.enterViewing(viewCinema, a.windowRef())
 				a.invalidate()
 			})
-		a.iconButtonSized(c, "corner-full", lucide.Maximize(),
+		a.iconButtonSized("corner-full", iconMaximize(),
 			a.tr("window full screen", "窗口全屏"), 30, colorText, false, func() {
 				a.enterViewing(viewFullscreen, a.windowRef())
 				a.invalidate()
 			})
 		if a.winW < 900 {
-			a.iconButtonSized(c, "corner-props", lucide.PanelRight(),
+			a.iconButtonSized("corner-props", iconPanelRight(),
 				a.tr("properties", "属性"), 30, colorText, false, func() {
 					a.drawerOpen = !a.drawerOpen
+					a.invalidate()
 				})
 		}
 	})
@@ -620,34 +638,34 @@ func (k layoutKind) next() layoutKind {
 	return layoutFocus
 }
 
-func (a *appState) toolbar(c *ui.Context, width float32) {
-	ui.Row(c).WidthPercent(100).Height(36).Padding(0, spaceSm).Gap(spaceXs).
-		AlignItems(ui.Center).Children(func() {
+func (a *appState) toolbar(width float32) {
+	ui.Row().Style(s.Width(s.Percent(100)), s.Height(36), s.Padding(0, spaceSm), s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
 		for _, kind := range layoutKinds {
-			button := ui.Button(c.Key("layout-"+kind.String()), a.layoutLabel(kind)).
-				Height(28).Padding(0, spaceSm)
-			if kind == a.layout {
-				button = button.Border(1, colorAccent).Background(colorPanel2)
+			k := kind
+			attrs := []s.Attr{s.Height(28), s.Padding(0, spaceSm)}
+			if k == a.layout {
+				attrs = append(attrs, s.BorderWidth(1), s.BorderColor(colorAccent), s.Background(colorPanel2))
 			}
-			if button.Clicked() {
-				a.setLayout(kind)
-			}
+			ui.Button(a.layoutLabel(k)).Key("layout-"+k.String()).Style(attrs...).OnClick(func() {
+				a.setLayout(k)
+			})
 		}
-		ui.Box(c).Grow(1)
+		ui.Box().Style(s.Grow(1))
 		if note := a.layoutNote(); note != "" {
-			ui.Text(c, note).FontSize(textMicro).TextColor(colorDim).SingleLine()
+			ui.Text(note).Style(s.FontSize(textMicro), s.TextColor(colorDim), s.SingleLine(true))
 		}
-		edit := ui.Button(c.Key("stage-edit"), a.tr("Edit", "编辑")).Height(a.controlHeight()).Padding(0, spaceSm)
+		editAttrs := []s.Attr{s.Height(func() s.Length { a.uiRev.Get(); return s.Px(a.controlHeight()) }), s.Padding(0, spaceSm)}
 		if a.editMode {
-			edit = edit.Background(colorAccentSoft).TextColor(colorAccent)
+			editAttrs = append(editAttrs, s.Background(colorAccentSoft), s.TextColor(colorAccent))
 		}
-		if edit.Clicked() {
+		ui.Button(a.tr("Edit", "编辑")).Key("stage-edit").Style(editAttrs...).OnClick(func() {
 			a.toggleStageEdit()
-		}
+		})
 		if width < 900 {
-			if ui.Button(c.Key("stage-props"), a.tr("Properties", "属性")).Height(a.controlHeight()).Padding(0, spaceSm).Clicked() {
+			ui.Button(a.tr("Properties", "属性")).Key("stage-props").Style(s.Height(func() s.Length { a.uiRev.Get(); return s.Px(a.controlHeight()) }), s.Padding(0, spaceSm)).OnClick(func() {
 				a.drawerOpen = !a.drawerOpen
-			}
+				a.invalidate()
+			})
 		}
 	})
 }
@@ -690,9 +708,8 @@ func (a *appState) layoutNote() string {
 // where the picture is and how long it runs, and the way into the two watching
 // modes. The position is read back from the player rather than from the shared
 // clock: this row is about the picture in front of you.
-func (a *appState) transportBar(c *ui.Context, width float32) {
+func (a *appState) transportBar(width float32) {
 	compact := width < transportLabelWidth
-	event := a.eventTime()
 	first := a.firstShown()
 	plan, planErr := a.stageTransportPlan()
 	if planErr != nil {
@@ -704,91 +721,104 @@ func (a *appState) transportBar(c *ui.Context, width float32) {
 	if compact && len(plan.items) != 0 {
 		transportTip = transportLabel + " · " + transportTip
 	}
-	ui.Row(c).WidthPercent(100).Height(44).Padding(0, spaceSm).Gap(spaceSm).
-		Background(colorBg).Border(0, colorBg).
-		AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Grow(1).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).Gap(spaceSm).AlignItems(ui.Center).Children(func() {
-				playButton := ui.ButtonBase(c.Key("transport-play")).Width(180).Height(a.controlHeight()).
-					Padding(0, controlPadX).Radius(radiusMd).AlignItems(ui.Center).Shrink(0).
-					AlignSelf(ui.Center).Label(transportLabel)
+	ui.Row().Style(s.Width(s.Percent(100)), s.Height(44), s.Padding(0, spaceSm), s.Gap(spaceSm), s.Background(colorBg), s.BorderWidth(0), s.BorderColor(colorBg), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Grow(1), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(spaceSm), s.Align(s.Center)).Children(func() {
+				playAttrs := []s.Attr{
+					s.Height(func() s.Length { a.uiRev.Get(); return s.Px(a.controlHeight()) }),
+					s.Radius(radiusMd), s.Align(s.Center), s.NoShrink(true), s.AlignSelf(s.Center),
+				}
 				if compact {
-					playButton = playButton.Width(a.controlHeight()).Padding(0).Justify(ui.Center)
+					playAttrs = append(playAttrs, s.Width(func() s.Length { a.uiRev.Get(); return s.Px(a.controlHeight()) }), s.Padding(0), s.Justify(s.Center))
+				} else {
+					playAttrs = append(playAttrs, s.Width(180), s.Padding(0, controlPadX))
 				}
-				fill, ink := colorEnabled, colorSelectedText
 				if len(plan.items) == 0 {
-					fill, ink = colorPanel2, colorDim
-					playButton = playButton.Disabled(true).Tooltip(transportTip)
-				} else if playButton.Pressed() {
-					fill, ink = colorEnabledPress, colorText
-				} else if playButton.Hovered() {
-					fill, ink = colorEnabledHover, colorText
+					playAttrs = append(playAttrs, s.Background(colorPanel2), s.TextColor(colorDim))
+				} else {
+					playAttrs = append(playAttrs,
+						s.Background(colorEnabled), s.TextColor(colorSelectedText),
+						s.Hover(s.Background(colorEnabledHover), s.TextColor(colorText)),
+						s.Pressed(s.Background(colorEnabledPress), s.TextColor(colorText)),
+					)
 				}
-				if len(plan.items) != 0 {
-					playButton = playButton.Tooltip(transportTip)
+				playButton := ui.ButtonBase().Key("transport-play").Style(playAttrs...).Label(transportLabel).Tooltip(transportTip)
+				if len(plan.items) == 0 {
+					playButton = playButton.Disabled(true)
 				}
-				playButton = playButton.Background(fill).TextColor(ink)
-				playIcon := lucide.Play()
+				playIcon := iconPlay()
 				if playing {
-					playIcon = lucide.Pause()
+					playIcon = iconPause()
 				}
 				playButton.Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, playIcon).Size(14, 14).TextColor(ink)
+					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+						ui.Icon(playIcon).Style(s.Width(14), s.Height(14))
 						if !compact {
-							ui.Text(c, transportLabel).FontSize(textSmall).FontWeight(500).TextColor(ink).SingleLine()
+							ui.Text(transportLabel).Style(s.FontSize(textSmall), s.FontWeight(500), s.SingleLine(true))
 						}
 					})
 				})
-				if playButton.Clicked() {
+				playButton.OnClick(func() {
 					if playing {
 						a.runCommand(command{Kind: commandPause})
 					} else {
 						a.runCommand(command{Kind: commandPlay})
 					}
-				}
+				})
 				mute := a.tr("Mute", "静音")
-				muteIcon := lucide.VolumeX()
+				muteIcon := iconVolumeX()
 				if a.masterMute {
 					mute = a.tr("Unmute", "取消静音")
-					muteIcon = lucide.Volume2()
+					muteIcon = iconVolume2()
 				}
-				a.ghostIconButton(c, "transport-mute", mute, muteIcon, 0, compact, func() {
+				a.ghostIconButton("transport-mute", mute, muteIcon, 0, compact, func() {
 					a.runCommand(command{Kind: commandMasterMute})
 				})
-				a.ghostIconButton(c, "transport-reload", a.tr("Reload", "重载"), lucide.RotateCcw(), 0, compact, func() {
+				a.ghostIconButton("transport-reload", a.tr("Reload", "重载"), iconRotateCcw(), 0, compact, func() {
 					if first != nil {
 						a.runCommand(command{Kind: commandReload, Source: itemKey(first)})
 					}
 				})
-				ui.Box(c).Width(1).Height(20).Background(colorLineSoft)
+				ui.Box().Style(s.Width(1), s.Height(20), s.Background(colorLineSoft))
 				if first != nil {
 					name := sourceDisplayName(first)
-					ui.Text(c, name).FontSize(textCaption).TextColor(colorTextDim).
-						MinWidth(0).MaxWidth(220).SingleLine().Tooltip(name)
+					ui.Text(name).Style(s.FontSize(textCaption), s.TextColor(colorTextDim), s.MinWidth(0), s.MaxWidth(220), s.SingleLine(true)).Tooltip(name)
 				}
-				// The event clock only means something once the shared timeline
-				// has been started. A window opened straight onto a file has not
-				// started one, and printing 0.0s beside a player at 0:14 would
-				// read as a stuck clock rather than as "there is no timeline yet".
-				if event > 0 {
-					label := formatEvent(event)
-					ui.Text(c, label).FontSize(textBody).TextColor(colorText).
-						FontFeatures("tnum").MinWidth(0).SingleLine().Tooltip(label)
-				}
-				if first != nil && first.outputPlayer() != nil {
-					player := first.outputPlayer()
-					ui.Text(c.Key("transport-position"), clock(player.Position())+" / "+clock(player.Duration())).
-						FontSize(textBody).TextColor(colorTextDim).FontFeatures("tnum").
-						NoWrap().Shrink(0).Padding(spaceSm, 0)
-				}
+				ui.Show(func() bool {
+					a.clockRev.Get()
+					a.uiRev.Get()
+					return a.eventTime() > 0
+				}, func() {
+					label := func() string {
+						a.clockRev.Get()
+						a.uiRev.Get()
+						return formatEvent(a.eventTime())
+					}
+					ui.Text(label).Style(s.FontSize(textBody), s.TextColor(colorText), s.FontFeatures("tnum"), s.MinWidth(0), s.SingleLine(true)).Tooltip(label)
+				})
+				ui.Show(func() bool {
+					a.uiRev.Get()
+					return first != nil && first.outputPlayer() != nil
+				}, func() {
+					ui.Text(func() string {
+						a.clockRev.Get()
+						a.uiRev.Get()
+						if first != nil {
+							if player := first.outputPlayer(); player != nil {
+								return clock(player.Position()) + " / " + clock(player.Duration())
+							}
+						}
+						return ""
+					}).Key("transport-position").
+						Style(s.FontSize(textBody), s.TextColor(colorTextDim), s.FontFeatures("tnum"), s.NoWrap(true), s.NoShrink(true), s.Padding(spaceSm, 0))
+				})
 			})
 			// One way in to watching. Cinema is the windowed form; the
 			// overlay inside it already offers full screen, so the workbench
 			// does not need two buttons that both mean "stop editing".
-			ui.Row(c).Gap(spaceSm).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Box(c).Width(1).Height(20).Background(colorLineSoft)
-				a.ghostIconButton(c, "transport-cinema", a.tr("Watch", "沉浸观看"), lucide.MonitorPlay(), 104, compact, func() {
+			ui.Row().Style(s.Gap(spaceSm), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				ui.Box().Style(s.Width(1), s.Height(20), s.Background(colorLineSoft))
+				a.ghostIconButton("transport-cinema", a.tr("Watch", "沉浸观看"), iconMonitorPlay(), 104, compact, func() {
 					a.enterViewing(viewCinema, a.windowRef())
 				})
 			})

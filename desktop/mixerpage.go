@@ -9,87 +9,84 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // mixerPage draws the overlay. Every button goes through the same command entry
 // as the rest of the window, so what the page shows and what the log records are
 // the same action.
-func (a *appState) mixerPage(c *ui.Context) {
-	ui.Column(c).Fill().Grow(1).Gap(spaceSm).Padding(spaceMd).Children(func() {
-		ui.Column(c).WidthPercent(100).Padding(spaceSm, spaceMd).Gap(spaceXs).
-			Radius(radiusCard).Background(colorPanel).Border(1, colorLineSoft).
+func (a *appState) mixerPage() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.Gap(spaceSm), s.Padding(spaceMd)).Children(func() {
+		ui.Column().Style(s.Width(s.Percent(100)), s.Padding(spaceSm, spaceMd), s.Gap(spaceXs), s.Radius(radiusCard), s.Background(colorPanel), s.BorderWidth(1), s.BorderColor(colorLineSoft)).
 			Children(func() {
-				ui.Row(c).Gap(spaceSm).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, a.tr("Output", "输出")).Width(70).FontSize(textSmall).TextColor(colorTextDim)
-					ui.Text(c, a.tr("system default", "系统默认设备")).
-						FontSize(textSmall).SingleLine().TextColor(colorTextDim)
+				ui.Row().Style(s.Gap(spaceSm), s.Align(s.Center)).Children(func() {
+					ui.Text(a.tr("Output", "输出")).Style(s.Width(70), s.FontSize(textSmall), s.TextColor(colorTextDim))
+					ui.Text(a.tr("system default", "系统默认设备")).
+						Style(s.FontSize(textSmall), s.SingleLine(true), s.TextColor(colorTextDim))
 				})
-				ui.Text(c, a.overlayLine()).FontSize(textSmall).TextColor(colorText).Wrap()
+				ui.Text(a.overlayLine()).Style(s.FontSize(textSmall), s.TextColor(colorText))
 
-				ui.Row(c).Gap(spaceSm).AlignItems(ui.Center).Children(func() {
+				ui.Row().Style(s.Gap(spaceSm), s.Align(s.Center)).Children(func() {
 					label := a.tr("Mute all", "全部静音")
 					if a.masterMute {
 						label = a.tr("Unmute all", "取消全部静音")
 					}
-					a.mixerAction(c, "mixer-master", label, 150, 30, a.masterMute,
-						ui.RGBA(228, 182, 109, 0.14), colorWarn, func() {
+					a.mixerAction("mixer-master", label, 150, 30, a.masterMute,
+						s.RGBA(228, 182, 109, 0.14), colorWarn, func() {
 							a.report(a.runCommand(command{Kind: commandMasterMute}))
 						})
-					ui.Text(c, a.masterNote()).FontSize(textSmall).TextColor(colorTextDim).Wrap()
+					ui.Text(a.masterNote()).Style(s.FontSize(textSmall), s.TextColor(colorTextDim))
 				})
 			})
 
-		ui.Scroll(c).Grow(1).WidthPercent(100).Children(func() {
-			ui.Column(c).WidthPercent(100).Gap(spaceSm).Children(func() {
+		ui.ScrollView().Style(s.Grow(1), s.Width(s.Percent(100))).Children(func() {
+			ui.Column().Style(s.Width(s.Percent(100)), s.Gap(spaceSm)).Children(func() {
 				for i, it := range a.items {
-					a.mixerRow(c, i, it)
+					a.mixerRow(i, it)
 				}
 				if len(a.items) == 0 {
-					ui.Text(c, a.tr("No sources are open.", "还没有打开的来源。")).
-						FontSize(textSmall).TextColor(colorTextDim)
+					ui.Text(a.tr("No sources are open.", "还没有打开的来源。")).
+						Style(s.FontSize(textSmall), s.TextColor(colorTextDim))
 				}
 			})
 		})
 
-		ui.Text(c, a.tr("Each source plays through its own player into the system default device.",
+		ui.Text(a.tr("Each source plays through its own player into the system default device.",
 			"每个来源用自己的播放器输出到系统默认设备。")).
-			FontSize(textMicro).TextColor(colorDim).Wrap()
+			Style(s.FontSize(textMicro), s.TextColor(colorDim))
 	})
 }
 
 // mixerAction is the overlay's one button shape: quiet until hover, a soft
 // state while it applies, and the same pressed step as every other control.
-func (a *appState) mixerAction(c *ui.Context, key, label string, width, height float32, active bool, activeFill, activeInk ui.Color, onClick func()) ui.Element {
-	button := ui.ButtonBase(c.Key(key)).Width(width).Height(height).
-		Padding(0, spaceSm).Radius(radiusSm).AlignItems(ui.Center)
+func (a *appState) mixerAction(key, label string, width, height float32, active bool, activeFill, activeInk s.Color, onClick func()) ui.Element {
+	baseFill, baseInk := s.Transparent, colorTextDim
+	hoverFill := colorHover
+	if active {
+		baseFill, baseInk = activeFill, activeInk
+		hoverFill = activeFill
+	}
+	button := ui.ButtonBase().Key(key).Style(
+		s.Width(width), s.Height(height), s.Padding(0, spaceSm), s.Radius(radiusSm), s.Align(s.Center),
+		s.Background(baseFill), s.TextColor(baseInk),
+		s.Hover(s.Background(hoverFill), s.TextColor(colorText)),
+		s.Pressed(s.Background(colorPressed), s.TextColor(colorText)),
+	)
 	if onClick == nil {
 		button = button.Disabled(true)
 	}
-	fill, ink := ui.Transparent, colorTextDim
-	if active {
-		fill, ink = activeFill, activeInk
-	}
-	if button.Pressed() {
-		fill, ink = colorPressed, colorText
-	} else if button.Hovered() {
-		ink = colorText
-		if !active {
-			fill = colorHover
-		}
-	}
-	button = button.Background(fill).TextColor(ink)
 	button.Children(func() {
-		ui.Text(c, label).FontSize(textMicro).FontWeight(500).TextColor(ink).SingleLine()
+		ui.Text(label).Style(s.FontSize(textMicro), s.FontWeight(500), s.SingleLine(true))
 	})
-	if button.Clicked() && onClick != nil {
-		onClick()
+	if onClick != nil {
+		button.OnClick(onClick)
 	}
 	return button
 }
 
 // mixerRow is one source: what the scene says, and the overlay's two controls.
-func (a *appState) mixerRow(c *ui.Context, index int, it *item) {
+func (a *appState) mixerRow(index int, it *item) {
 	soloed := a.solo != "" && a.solo == it.source.ID
 	hasTrack := it.audio != "" && a.isStageMember(it)
 	key := itemKey(it)
@@ -101,62 +98,65 @@ func (a *appState) mixerRow(c *ui.Context, index int, it *item) {
 	if hasTrack || (it.canRestoreOnDemand() && a.isStageMember(it)) {
 		hearOnly = func() { a.report(a.runCommand(command{Kind: commandHear, Source: key})) }
 	}
-	ui.Column(c).WidthPercent(100).Gap(spaceXs).Padding(spaceSm).
-		Background(colorPanel).Border(1, colorLineSoft).Radius(radiusMd).Children(func() {
-		ui.Row(c).Gap(spaceSm).AlignItems(ui.Center).Children(func() {
+	ui.Column().Style(s.Width(s.Percent(100)), s.Gap(spaceXs), s.Padding(spaceSm), s.Background(colorPanel), s.BorderWidth(1), s.BorderColor(colorLineSoft), s.Radius(radiusMd)).Children(func() {
+		ui.Row().Style(s.Gap(spaceSm), s.Align(s.Center)).Children(func() {
 			name := sourceDisplayName(it)
-			ui.Text(c, fmt.Sprintf("%d  %s", index+1, name)).
-				FontSize(textSmall).SingleLine()
+			ui.Textf("%d  %s", index+1, name).
+				Style(s.FontSize(textSmall), s.SingleLine(true))
 			routeColor := colorDim
 			if a.routed(it) {
 				routeColor = colorAccent
 			}
-			pill(c, a.audioRouteLabel(it), routeColor, false)
+			pill(a.audioRouteLabel(it), routeColor, false)
 			if soloed {
-				pill(c, a.tr("Solo", "独听"), colorWarn, false)
+				pill(a.tr("Solo", "独听"), colorWarn, false)
 			}
-			ui.Box(c).Grow(1)
+			ui.Box().Style(s.Grow(1))
 			muteLabel := a.tr("Mute source", "静音本路")
 			if it.muted {
 				muteLabel = a.tr("Unmute source", "取消本路静音")
 			}
-			a.mixerAction(c, fmt.Sprintf("mixer-mute-%d", index), muteLabel, 116, 26,
-				it.muted, ui.RGBA(228, 182, 109, 0.14), colorWarn, mute)
-			a.mixerAction(c, fmt.Sprintf("mixer-solo-%d", index), a.tr("Solo", "独听"), 76, 26,
+			a.mixerAction(fmt.Sprintf("mixer-mute-%d", index), muteLabel, 116, 26,
+				it.muted, s.RGBA(228, 182, 109, 0.14), colorWarn, mute)
+			a.mixerAction(fmt.Sprintf("mixer-solo-%d", index), a.tr("Solo", "独听"), 76, 26,
 				soloed, colorAccentSoft, colorAccent, solo)
-			hear := a.mixerAction(c, fmt.Sprintf("mixer-hear-%d", index), a.tr("Route only", "仅路由此路"), 112, 26,
-				false, ui.Transparent, colorTextDim, hearOnly)
+			hear := a.mixerAction(fmt.Sprintf("mixer-hear-%d", index), a.tr("Route only", "仅路由此路"), 112, 26,
+				false, s.Transparent, colorTextDim, hearOnly)
 			hear.Tooltip(a.tr("Replaces this scene's audio routing with this source. This changes the scene; Solo is temporary.",
 				"用这一路替换场景的音频路由。这会修改场景；独听是临时操作。"))
 		})
-		ui.Row(c).Gap(spaceSm).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(s.Gap(spaceSm), s.Align(s.Center)).Children(func() {
 			// Show the level the scene actually holds, so a slider and its label
 			// cannot disagree with what is playing after a change.
 			level := it.volume
 			if current, routed := a.sceneLevel(it); routed {
 				level = current.Volume
 			}
-			if hasTrack && a.rangeSlider(c, fmt.Sprintf("mixer-volume-%d", index), &level, 0, 1, 320) {
-				// The slider reports the new value while dragging; the command
-				// writes it to the scene without touching the mute, and refuses
-				// to route a source that is not in the scene yet.
-				a.report(a.runCommand(command{Kind: commandVolume, Source: key, Volume: level}))
+			if hasTrack {
+				levelSig := ui.NewSignal(level)
+				a.rangeSlider(fmt.Sprintf("mixer-volume-%d", index), levelSig, 0, 1, 320, func(v float64) {
+					a.report(a.runCommand(command{Kind: commandVolume, Source: key, Volume: v}))
+				})
 			}
-			a.numericReadout(c, fmt.Sprintf("%.0f%%", level*100), 46)
+			a.numericReadout(fmt.Sprintf("%.0f%%", level*100), 46)
 		})
-		if sceneLevel, routed := a.sceneLevel(it); routed && sceneLevel.Muted {
-			ui.Row(c).WidthPercent(100).Children(func() {
-				a.mixerAction(c, fmt.Sprintf("mixer-scene-unmute-%d", index),
+		ui.Show(func() bool {
+			a.uiRev.Get()
+			sceneLevel, routed := a.sceneLevel(it)
+			return routed && sceneLevel.Muted
+		}, func() {
+			ui.Row().Style(s.Width(s.Percent(100))).Children(func() {
+				a.mixerAction(fmt.Sprintf("mixer-scene-unmute-%d", index),
 					a.tr("Clear scene mute", "取消场景静音"), 142, 24, false,
-					ui.Transparent, colorTextDim, func() {
+					s.Transparent, colorTextDim, func() {
 						if err := a.clearSceneMute(it); err != nil {
 							a.lastErr = safeOpenError(err)
 							a.invalidate()
 						}
 					})
 			})
-		}
-		ui.Text(c, a.localizedMixerLine(it)).FontSize(textMicro).TextColor(colorTextDim).Wrap()
+		})
+		ui.Text(a.localizedMixerLine(it)).Style(s.FontSize(textMicro), s.TextColor(colorTextDim))
 	})
 }
 

@@ -15,8 +15,8 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/layout"
 )
 
 const (
@@ -119,107 +119,160 @@ func (a *appState) rowHeight() float32 {
 
 // shell draws the whole window: bar, three columns, status, and whichever
 // overlay is open.
-func (a *appState) shell(c *ui.Context, width, height float32) {
-	narrow := width < 900
-	a.winW = width
-	a.frameWidth, a.frameHeight = width, height
-	if !narrow {
-		a.drawerOpen = false
-	}
-	// The source list lives in the console now. Anything that still asks for
-	// the old page (a shortcut, a scenario, a settings file) lands on the stage
-	// with that panel in front instead of a second copy of the list.
-	if a.workspace == workspaceSources {
-		a.showSourcesPanel()
-	}
-	ui.Column(c).Fill().Background(colorBg).Children(func() {
-		a.workspaceNavigation(c, width)
-		ui.Row(c).WidthPercent(100).Grow(1).AlignItems(ui.Stretch).Children(func() {
+func (a *appState) shell(sizeReader ui.Reader[ui.Size]) {
+	ui.Effect(func() {
+		sz := sizeReader.Get()
+		a.winW = sz.Width
+		a.frameWidth, a.frameHeight = sz.Width, sz.Height
+		a.lastWidth, a.lastHeight = sz.Width, sz.Height
+		if sz.Width >= 900 {
+			a.drawerOpen = false
+		}
+		if a.workspace == workspaceSources {
+			a.showSourcesPanel()
+		}
+	})
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(colorBg)).Children(func() {
+		ui.Dynamic(func() {
+			a.uiRev.Get()
+			sz := sizeReader.Get()
+			a.workspaceNavigation(sz.Width)
+		})
+		ui.Row().Style(s.Width(s.Percent(100)), s.Grow(1), s.Align(s.Stretch)).Children(func() {
 			// The scene column is a draggable rail the way a capture program
 			// has one: it starts open, keeps its own width, and folds to icons.
-			if !narrow && a.editingShell && a.workspace == workspaceStage {
-				layout.DraggableSideNav(c, &a.navWidth, &a.navUp, layout.DraggableSideNavProps{
-					MinWidth: 64, MaxWidth: 360, ShowHandleWhenCollapsed: true, Background: colorPanel,
-				}, func(nav layout.SideNavState) {
-					a.sceneColumnBody(c, nav.Expanded)
+			ui.Show(func() bool {
+				a.uiRev.Get()
+				sz := sizeReader.Get()
+				return sz.Width >= 900 && a.editingShell && a.workspace == workspaceStage
+			}, func() {
+				draggableSideNav(a.navWidthSig, a.navUpSig, sideNavOptions{
+					minWidth:   64,
+					maxWidth:   360,
+					background: colorPanel,
+					onChange: func(w float32, open bool) {
+						a.navWidth = w
+						a.navUp = open
+					},
+				}, func(expanded bool) {
+					ui.Dynamic(func() {
+						a.uiRev.Get()
+						a.sceneColumnBody(expanded)
+					})
 				})
-			}
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				if a.workspace == workspaceStage {
-					a.preview(c, width, height)
-					a.dockArea(c)
-					return
-				}
-				// Another page keeps the picture mounted and hidden, so the
-				// media keeps running and the stage comes back current.
-				a.parkedStage(c)
-				a.pageBody(c, width, height)
 			})
-			if narrow && a.drawerOpen {
-				a.drawer(c, height)
-			}
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.Width(s.Percent(100)), s.MinHeight(0)).Hidden(func() bool {
+					a.uiRev.Get()
+					return a.workspace != workspaceStage
+				}).Children(func() {
+					a.preview(sizeReader)
+					a.dockArea(sizeReader)
+				})
+				ui.Show(func() bool {
+					a.uiRev.Get()
+					return a.workspace != workspaceStage
+				}, func() {
+					ui.Dynamic(func() {
+						a.uiRev.Get()
+						sz := sizeReader.Get()
+						a.pageBody(sz.Width, sz.Height)
+					})
+				})
+			})
+			ui.Show(func() bool {
+				a.uiRev.Get()
+				sz := sizeReader.Get()
+				return sz.Width < 900 && a.drawerOpen
+			}, func() {
+				ui.Dynamic(func() {
+					a.uiRev.Get()
+					sz := sizeReader.Get()
+					a.drawer(sz.Height)
+				})
+			})
 		})
-		// In a narrow window the console already carries the mixer, so the
-		// separate strip under it would be the same controls twice.
-		a.statusBar(c, width)
-		if a.errorOpen {
-			a.errorReport(c, width, height)
-		}
-		if a.pageMenu {
-			a.pageMenuPanel(c, width)
-		}
-		if a.sceneMenu {
-			a.sceneMenuPanel(c, width)
-		}
-		if a.addOpen {
-			a.addSourceDialog(c)
-		}
-		if a.renameOpen {
-			a.renameDialog(c)
-		}
+		ui.Dynamic(func() {
+			a.uiRev.Get()
+			sz := sizeReader.Get()
+			a.statusBar(sz.Width)
+		})
+		ui.Show(func() bool {
+			a.uiRev.Get()
+			return a.errorOpen
+		}, func() {
+			ui.Dynamic(func() {
+				a.uiRev.Get()
+				sz := sizeReader.Get()
+				a.errorReport(sz.Width, sz.Height)
+			})
+		})
+		ui.Show(func() bool {
+			a.uiRev.Get()
+			return a.pageMenu
+		}, func() {
+			ui.Dynamic(func() {
+				a.uiRev.Get()
+				sz := sizeReader.Get()
+				a.pageMenuPanel(sz.Width)
+			})
+		})
+		ui.Show(func() bool {
+			a.uiRev.Get()
+			return a.sceneMenu
+		}, func() {
+			ui.Dynamic(func() {
+				a.uiRev.Get()
+				sz := sizeReader.Get()
+				a.sceneMenuPanel(sz.Width)
+			})
+		})
+		a.addSourceDialog()
+		a.renameDialog()
 	})
 }
 
-func (a *appState) workspaceNavigation(c *ui.Context, width float32) {
-	ui.Row(c).WidthPercent(100).Height(a.barHeight()).Padding(0, spaceMd).
-		Gap(spaceXs).AlignItems(ui.Center).Background(colorPanel).Children(func() {
+func (a *appState) workspaceNavigation(width float32) {
+	ui.Row().Style(s.Width(s.Percent(100)), s.Height(a.barHeight()), s.Padding(0, spaceMd), s.Gap(spaceXs), s.Align(s.Center), s.Background(colorPanel)).Children(func() {
 		if width < 900 {
 			label := a.pageLabel(a.topWorkspacePage())
-			if ui.Button(c.Key("corner-pages"), a.tr("Pages", "页面")+" · "+label).
-				Height(a.controlHeight()).Padding(0, spaceSm).Clicked() {
+			ui.Button(a.tr("Pages", "页面")+" · "+label).Key("corner-pages").
+				Style(s.Height(func() s.Length { a.uiRev.Get(); return s.Px(a.controlHeight()) }), s.Padding(0, spaceSm)).OnClick(func() {
 				a.pageMenu = !a.pageMenu
-			}
+				a.invalidate()
+			})
 			if a.workspace == workspaceStage && a.editingShell {
 				name := a.sceneLabelText()
-				if ui.Button(c.Key("stage-scenes-menu"), name+" ▾").Height(a.controlHeight()).
-					MaxWidth(200).Tooltip(a.tr("Switch scenes", "切换场景")).Clicked() {
+				ui.Button(name+" ▾").Key("stage-scenes-menu").Style(s.Height(func() s.Length { a.uiRev.Get(); return s.Px(a.controlHeight()) }), s.MaxWidth(200)).Tooltip(a.tr("Switch scenes", "切换场景")).OnClick(func() {
 					a.sceneMenu = !a.sceneMenu
-				}
+					a.invalidate()
+				})
 			}
 			return
 		}
 		for _, page := range []workspace{workspaceStage, workspaceDiagnostics, workspaceSettings} {
 			p := page
-			button := ui.Button(c.Key("workspace-nav-"+p.title()), a.pageLabel(p)).
-				Height(a.controlHeight()).Padding(0, spaceSm)
-			if a.workspacePageActive(p) {
-				button = button.Background(colorSelected).TextColor(colorSelectedText)
+			active := a.workspacePageActive(p)
+			attrs := []s.Attr{s.Height(func() s.Length { a.uiRev.Get(); return s.Px(a.controlHeight()) }), s.Padding(0, spaceSm)}
+			if active {
+				attrs = append(attrs, s.Background(colorSelected), s.TextColor(colorSelectedText))
 			}
-			if button.Clicked() {
+			button := ui.Button(a.pageLabel(p)).Key("workspace-nav-"+p.title()).Style(attrs...)
+			button.OnClick(func() {
 				if p == workspaceSettings {
 					a.navigateToSettings("")
 				} else {
 					a.navigateWorkspace(p)
 				}
-			}
+			})
 		}
-		ui.Box(c).Grow(1)
+		ui.Box().Style(s.Grow(1))
 		if a.workspace == workspaceStage && a.editingShell {
 			label := a.tr("Collapse scenes", "收起场景栏")
 			if !a.navUp {
 				label = a.tr("Expand scenes", "展开场景栏")
 			}
-			a.secondaryButton(c, "stage-rail-toggle", label, 128, true, func() {
+			a.secondaryButton("stage-rail-toggle", label, 128, true, func() {
 				a.navUp = !a.navUp
 				a.invalidate()
 			})
@@ -288,19 +341,19 @@ func (a *appState) navigateToSettings(section string) {
 
 // pageBody draws a page in the middle column, with the padding the page's own
 // rows expect.
-func (a *appState) pageBody(c *ui.Context, width, height float32) {
-	ui.Box(c).Fill().Padding(spaceMd).Children(func() {
+func (a *appState) pageBody(width, height float32) {
+	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(spaceMd)).Children(func() {
 		switch a.workspace {
 		case workspaceDiagnostics:
-			ui.Scroll(c).Fill().WidthPercent(100).Children(func() {
-				a.diagnosticsPage(c)
+			ui.ScrollView().Style(s.Width(s.Percent(100)), s.Height(s.Fill)).Children(func() {
+				a.diagnosticsPage()
 			})
 		case workspaceSettings:
-			ui.Scroll(c).Fill().WidthPercent(100).Children(func() {
-				a.settingsPage(c)
+			ui.ScrollView().Style(s.Width(s.Percent(100)), s.Height(s.Fill)).Children(func() {
+				a.settingsPage()
 			})
 		case workspaceMixer:
-			a.mixerPage(c)
+			a.mixerPage()
 		}
 	})
 }
@@ -351,73 +404,70 @@ func (a *appState) pageLabel(page workspace) string {
 // statusBar answers "is anything wrong" and nothing else when the transport
 // already reads out the clock: repeating 0.0s here was the third place the same
 // number appeared.
-func (a *appState) statusBar(c *ui.Context, width float32) {
+func (a *appState) statusBar(width float32) {
 	line := a.stripStatus()
 	if a.firstShown() != nil {
 		line = a.tr("ready", "就绪") + " · " + itoa(len(a.items)) + " " + a.tr("sources", "个来源")
 	}
-	ui.Row(c).WidthPercent(100).Height(a.statusBarHeight()).Padding(0, spaceMd).
-		Gap(spaceSm).AlignItems(ui.Center).Background(colorBg).Children(func() {
-		ui.Text(c, line).FontSize(textMicro).TextColor(colorDim).
-			FontFeatures("tnum").SingleLine().Grow(1)
+	ui.Row().Style(s.Width(s.Percent(100)), s.Height(a.statusBarHeight()), s.Padding(0, spaceMd), s.Gap(spaceSm), s.Align(s.Center), s.Background(colorBg)).Children(func() {
+		ui.Text(line).Style(s.FontSize(textMicro), s.TextColor(colorDim), s.FontFeatures("tnum"), s.SingleLine(true), s.Grow(1))
 		if saveErr := a.sessionSaveError(); saveErr != "" {
-			ui.Text(c, a.tr("session save failed", "会话保存失败")).
-				FontSize(textMicro).TextColor(colorBad).SingleLine().Tooltip(saveErr)
+			ui.Text(a.tr("session save failed", "会话保存失败")).
+				Style(s.FontSize(textMicro), s.TextColor(colorBad), s.SingleLine(true)).Tooltip(saveErr)
 		}
 		if a.lastErr != nil {
-			if ui.Button(c.Key("status-error"), "!").Width(22).Height(18).
-				Border(1, colorBad).TextColor(colorBad).
-				Tooltip(a.tr("open the error report", "打开错误报告")).Clicked() {
+			ui.Button("!").Key("status-error").Style(s.Width(22), s.Height(18), s.BorderWidth(1), s.BorderColor(colorBad), s.TextColor(colorBad)).
+				Tooltip(a.tr("open the error report", "打开错误报告")).OnClick(func() {
 				a.errorOpen = true
-			}
+			})
 		}
 		if a.importing != "" {
-			ui.Text(c, a.tr("reading ", "正在读取 ")+stripSecrets(a.importing)).FontSize(textMicro).
-				TextColor(colorWarn).SingleLine()
-			if ui.Button(c.Key("status-cancel"), a.tr("Cancel", "取消")).Height(18).
-				Padding(0, spaceXs).FontSize(textMicro).Clicked() {
+			ui.Text(a.tr("reading ", "正在读取 ")+stripSecrets(a.importing)).Style(s.FontSize(textMicro), s.TextColor(colorWarn), s.SingleLine(true))
+			ui.Button(a.tr("Cancel", "取消")).Key("status-cancel").Style(s.Height(18), s.Padding(0, spaceXs), s.FontSize(textMicro)).OnClick(func() {
 				a.runCommand(command{Kind: commandCancelImport})
-			}
+			})
 		}
-		if a.startupRestoreCancel != nil && ui.Button(c.Key("restore-cancel"), a.tr("Cancel recovery", "取消恢复")).Height(18).
-			Padding(0, spaceXs).FontSize(textMicro).Clicked() {
-			a.report(a.runCommand(command{Kind: commandCancelRestore}))
-		}
+		ui.Show(func() bool {
+			a.uiRev.Get()
+			return a.startupRestoreCancel != nil
+		}, func() {
+			ui.Button(a.tr("Cancel recovery", "取消恢复")).Key("restore-cancel").Style(s.Height(18), s.Padding(0, spaceXs), s.FontSize(textMicro)).OnClick(func() {
+				a.report(a.runCommand(command{Kind: commandCancelRestore}))
+			})
+		})
 	})
 }
 
 // errorReport is the one place a failure is spelled out: a short sentence, the
 // raw detail, and the two things a person can do about it.
-func (a *appState) errorReport(c *ui.Context, width, height float32) {
-	ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
-		Background(ui.RGBA(0, 0, 0, 0.55)).Children(func() {
-		ui.Column(c).Width(560).MaxWidth(width-40).Padding(spaceXl).Gap(spaceMd).
-			Radius(radiusLg).Background(colorPanel2).Border(1, colorLineSoft).
-			Shadow(0, 20, 48, 0, shadowDialog).Children(func() {
-			ui.Text(c, a.tr("Something went wrong", "出错了")).FontSize(textTitle).
-				FontWeight(600).TextColor(colorText)
-			ui.Text(c, a.errorShort()).FontSize(textBody).TextColor(colorText).Wrap()
+func (a *appState) errorReport(width, height float32) {
+	ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0), s.Align(s.Center), s.Justify(s.Center), s.Background(s.RGBA(0, 0, 0, 0.55))).Children(func() {
+		ui.Column().Style(s.Width(560), s.MaxWidth(width-40), s.Padding(spaceXl), s.Gap(spaceMd), s.Radius(radiusLg), s.Background(colorPanel2), s.BorderWidth(1), s.BorderColor(colorLineSoft), s.Shadow(s.BoxShadow{X: 0, Y: 20, Blur: 48, Spread: 0, Color: shadowDialog})).Children(func() {
+			ui.Text(a.tr("Something went wrong", "出错了")).Style(s.FontSize(textTitle), s.FontWeight(600), s.TextColor(colorText))
+			ui.Text(a.errorShort()).Style(s.FontSize(textBody), s.TextColor(colorText))
 			if a.lastErr != nil {
-				ui.Scroll(c).WidthPercent(100).MaxHeight(140).Children(func() {
-					ui.Text(c, a.lastErr.Error()).FontSize(textMicro).FontWeight(400).
-						TextColor(colorDim).Wrap()
+				ui.ScrollView().Style(s.Width(s.Percent(100)), s.MaxHeight(140)).Children(func() {
+					ui.Text(a.lastErr.Error()).Style(s.FontSize(textMicro), s.FontWeight(400), s.TextColor(colorDim))
 				})
 			}
-			ui.Row(c).Gap(spaceSm).Children(func() {
-				a.secondaryButton(c, "err-diagnostics", a.tr("Open diagnostics", "打开诊断"), 0, true, func() {
+			ui.Row().Style(s.Gap(spaceSm)).Children(func() {
+				a.secondaryButton("err-diagnostics", a.tr("Open diagnostics", "打开诊断"), 0, true, func() {
 					a.navigateWorkspace(workspaceDiagnostics)
 					a.errorOpen = false
+					a.invalidate()
 				})
 				if a.lastErr != nil && a.importFailureErr != nil &&
 					a.lastErr.Error() == a.importFailureErr.Error() && a.importRetryTarget() != "" {
-					a.secondaryButton(c, "err-retry", a.tr("Retry", "重试"), 0, true, func() {
+					a.secondaryButton("err-retry", a.tr("Retry", "重试"), 0, true, func() {
 						a.retryImport()
 						a.errorOpen = false
+						a.invalidate()
 					})
 				}
-				ui.Box(c).Grow(1)
-				a.primaryButton(c, "err-close", a.tr("Close", "关闭"), 0, true, func() {
+				ui.Box().Style(s.Grow(1))
+				a.primaryButton("err-close", a.tr("Close", "关闭"), 0, true, func() {
 					a.errorOpen = false
+					a.invalidate()
 				})
 			})
 		})
@@ -464,46 +514,44 @@ func (a *appState) importFailureCause(err error) string {
 }
 
 // pageMenuPanel is the page list and the way out of the window, in one place.
-func (a *appState) pageMenuPanel(c *ui.Context, width float32) {
-	ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).ZIndex(19).
-		OnClick(func() { a.pageMenu = false })
-	ui.Column(c).Absolute().Top(a.barHeight()+4).Right(12).Width(220).Padding(4).Gap(2).
-		Radius(radiusCard).Background(colorPanel2).Border(1, colorLineSoft).ZIndex(20).
-		Shadow(0, 8, 24, 0, shadowFloat).Children(func() {
+func (a *appState) pageMenuPanel(width float32) {
+	ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0), s.ZIndex(19)).
+		OnClick(func() { a.pageMenu = false; a.invalidate() })
+	ui.Column().Style(s.Position(s.Absolute), s.Top(a.barHeight()+4), s.Right(12), s.Width(220), s.Padding(4), s.Gap(2), s.Radius(radiusCard), s.Background(colorPanel2), s.BorderWidth(1), s.BorderColor(colorLineSoft), s.ZIndex(20), s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: shadowFloat})).Children(func() {
 		for _, page := range []workspace{workspaceStage, workspaceDiagnostics, workspaceSettings} {
 			p := page
-			button := ui.Button(c.Key("menu-"+itoa(int(p))), a.pageLabel(p)).Height(a.controlHeight()).Padding(0, spaceSm)
-			if a.workspacePageActive(p) {
-				button = button.Background(colorSelected).TextColor(colorSelectedText)
+			active := a.workspacePageActive(p)
+			attrs := []s.Attr{s.Height(func() s.Length { a.uiRev.Get(); return s.Px(a.controlHeight()) }), s.Padding(0, spaceSm)}
+			if active {
+				attrs = append(attrs, s.Background(colorSelected), s.TextColor(colorSelectedText))
 			}
-			if button.Clicked() {
+			button := ui.Button(a.pageLabel(p)).Key("menu-"+itoa(int(p))).Style(attrs...)
+			button.OnClick(func() {
 				if p == workspaceSettings {
 					a.navigateToSettings("")
 				} else {
 					a.navigateWorkspace(p)
 				}
-			}
+			})
 		}
-		ui.Box(c).WidthPercent(100).Height(1).Background(colorLine)
-		if ui.Button(c.Key("menu-quit"), a.tr("Quit MuxShift", "退出 MuxShift")).Height(a.controlHeight()).
-			Padding(0, spaceSm).TextColor(colorBad).Clicked() {
+		ui.Box().Style(s.Width(s.Percent(100)), s.Height(1), s.Background(colorLine))
+		ui.Button(a.tr("Quit MuxShift", "退出 MuxShift")).Key("menu-quit").Style(s.Height(func() s.Length { a.uiRev.Get(); return s.Px(a.controlHeight()) }), s.Padding(0, spaceSm), s.TextColor(colorBad)).OnClick(func() {
 			a.pageMenu = false
+			a.invalidate()
 			if a.window != nil {
 				a.window.Update(a.window.Close)
 			}
-		}
+		})
 	})
 }
 
 // sceneMenuPanel gives a narrow window access to the scene list.
-func (a *appState) sceneMenuPanel(c *ui.Context, width float32) {
-	ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).ZIndex(19).
-		OnClick(func() { a.sceneMenu = false })
-	ui.Column(c).Absolute().Top(a.barHeight()+4).Left(spaceMd).Width(290).MaxWidth(width-2*spaceMd).
-		Padding(4).Gap(2).Radius(radiusCard).Background(colorPanel2).Border(1, colorLineSoft).
-		ZIndex(20).Shadow(0, 8, 24, 0, shadowFloat).Children(func() {
-		ui.Scroll(c).WidthPercent(100).MaxHeight(320).Children(func() {
-			a.sceneList(c)
+func (a *appState) sceneMenuPanel(width float32) {
+	ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0), s.ZIndex(19)).
+		OnClick(func() { a.sceneMenu = false; a.invalidate() })
+	ui.Column().Style(s.Position(s.Absolute), s.Top(a.barHeight()+4), s.Left(spaceMd), s.Width(290), s.MaxWidth(width-2*spaceMd), s.Padding(4), s.Gap(2), s.Radius(radiusCard), s.Background(colorPanel2), s.BorderWidth(1), s.BorderColor(colorLineSoft), s.ZIndex(20), s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: shadowFloat})).Children(func() {
+		ui.ScrollView().Style(s.Width(s.Percent(100)), s.MaxHeight(320)).Children(func() {
+			a.sceneList()
 		})
 	})
 }
@@ -511,11 +559,14 @@ func (a *appState) sceneMenuPanel(c *ui.Context, width float32) {
 // addSourceDialog replaces the stock modal, whose panel was drawn in the page's
 // own colour and whose scrim was a 40% black that a dark page swallows: here the
 // backdrop is deeper and the panel has a border, so the dialog reads as a layer.
-func (a *appState) addSourceDialog(c *ui.Context) {
-	ui.DialogBase(c, &a.addOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.55))
-		panel = panel.Background(colorPanel2).Border(1, colorLine).Radius(radiusLg).
-			Padding(spaceXl).Gap(spaceMd).Shadow(0, 20, 48, 0, shadowDialog)
-		panel.Children(func() { a.addSourcePanel(c) })
+func (a *appState) addSourceDialog() {
+	ui.DialogBase(a.addOpenSig, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.55)))
+		panel.Style(
+			s.Background(colorPanel2), s.BorderWidth(1), s.BorderColor(colorLine),
+			s.Radius(radiusLg), s.Padding(spaceXl), s.Gap(spaceMd),
+			s.Shadow(s.BoxShadow{X: 0, Y: 20, Blur: 48, Spread: 0, Color: shadowDialog}),
+		)
+		panel.Children(func() { a.addSourcePanel() })
 	})
 }

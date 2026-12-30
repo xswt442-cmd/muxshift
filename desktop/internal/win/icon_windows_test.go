@@ -84,7 +84,7 @@ func runIconHelper() int {
 			Width:  320,
 			Height: 200,
 			Hidden: true,
-			Content: ui.View(func(*ui.Context) {
+			Content: ui.View(func() {
 			}),
 		})
 		second := mygo.NewWindow(mygo.WindowOptions{
@@ -92,7 +92,7 @@ func runIconHelper() int {
 			Width:  320,
 			Height: 200,
 			Hidden: true,
-			Content: ui.View(func(*ui.Context) {
+			Content: ui.View(func() {
 			}),
 		})
 		go func() {

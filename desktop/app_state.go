@@ -190,7 +190,8 @@ type playerLifecycle struct {
 	closeWait sync.WaitGroup
 
 	mediaCloseQueue     []queuedMediaClose
-	mediaCloseScheduled bool
+	mediaCloseScheduled  bool
+	lifecyclePumpRunning bool
 	leaseCloseWait      sync.WaitGroup
 	replayCloseMu       sync.Mutex
 	replayCloses        []pendingClose
@@ -269,6 +270,27 @@ type replayState struct {
 
 // uiChrome holds window layout, controls and diagnostics. The drawing thread owns view state, and updateMu guards release checks.
 type uiChrome struct {
+	// Retained-mode reactive signals (MyGo 1.0).
+	uiCtx                *ui.Context
+	uiRev                *ui.Signal[uint64]
+	clockRev             *ui.Signal[uint64]
+	videoSlots           *ui.Signal[[]videoSlot]
+	dockHeightSig        *ui.Signal[float32]
+	dockUpSig            *ui.Signal[bool]
+	navWidthSig          *ui.Signal[float32]
+	navUpSig             *ui.Signal[bool]
+	addOpenSig           *ui.Signal[bool]
+	renameOpenSig        *ui.Signal[bool]
+	errorOpenSig         *ui.Signal[bool]
+	importTextSig        *ui.Signal[string]
+	renameTextSig        *ui.Signal[string]
+	seekTextSig          *ui.Signal[string]
+	reselectTextSig      *ui.Signal[string]
+	addSiteTextSig       *ui.Signal[string]
+	dvrRetentionSig      *ui.Signal[string]
+	dvrMaxBytesSig       *ui.Signal[string]
+	dvrRecordingBytesSig *ui.Signal[string]
+
 	// zoom is the content zoom the frame asks for (0 = the display's own scale)
 	// and lastWidth/lastHeight are the DIPs it last laid out at. The P15.5
 	// scale walk sets the first and reports the second.
@@ -611,7 +633,55 @@ func newAppShell(session *core.Session, scene core.SceneID, output core.OutputID
 	app.dockHeight = 240
 	app.dockUp = loaded.DockOpen
 	app.dockHidden = make(map[string]bool)
+	app.initSignals()
 	return app
+}
+
+// initSignals creates the persistent retained-mode signals once per appState.
+func (a *appState) initSignals() {
+	if a.uiRev != nil {
+		return
+	}
+	a.uiRev = ui.NewSignal[uint64](0)
+	a.clockRev = ui.NewSignal[uint64](0)
+	a.videoSlots = ui.NewSignalFunc[[]videoSlot](nil, equalVideoSlots)
+	a.dockHeightSig = ui.NewSignal[float32](a.dockHeight)
+	a.dockUpSig = ui.NewSignal[bool](a.dockUp)
+	a.navWidthSig = ui.NewSignal[float32](a.navWidth)
+	a.navUpSig = ui.NewSignal[bool](a.navUp)
+	a.addOpenSig = ui.NewSignal[bool](a.addOpen)
+	a.renameOpenSig = ui.NewSignal[bool](a.renameOpen)
+	a.errorOpenSig = ui.NewSignal[bool](a.errorOpen)
+	a.importTextSig = ui.NewSignal[string](a.importText)
+	a.renameTextSig = ui.NewSignal[string](a.renameText)
+	a.seekTextSig = ui.NewSignal[string](a.seekText)
+	a.reselectTextSig = ui.NewSignal[string](a.reselectText)
+	a.addSiteTextSig = ui.NewSignal[string](a.addSiteText)
+	a.dvrRetentionSig = ui.NewSignal[string]("")
+	a.dvrMaxBytesSig = ui.NewSignal[string]("")
+	a.dvrRecordingBytesSig = ui.NewSignal[string]("")
+}
+
+// syncSignals mirrors plain appState fields into their retained-mode signals.
+func (a *appState) syncSignals() {
+	if a.uiRev == nil {
+		return
+	}
+	a.dockHeightSig.Set(a.dockHeight)
+	a.dockUpSig.Set(a.dockUp)
+	a.navWidthSig.Set(a.navWidth)
+	a.navUpSig.Set(a.navUp)
+	a.addOpenSig.Set(a.addOpen)
+	a.renameOpenSig.Set(a.renameOpen)
+	a.errorOpenSig.Set(a.errorOpen)
+	a.syncVideoSlots()
+}
+
+// bumpClock wakes only clock/playhead text readouts without rebuilding UI controls.
+func (a *appState) bumpClock() {
+	if a.clockRev != nil {
+		a.clockRev.Update(func(v uint64) uint64 { return v + 1 })
+	}
 }
 func (a *appState) itemBySourceID(id core.SourceID) *item {
 	for _, it := range a.items {
@@ -636,6 +706,10 @@ func (a *appState) mainDo(fn func()) {
 // runs on the drawing thread; requestFrame is the seam tests use because they
 // have no window.
 func (a *appState) invalidate() {
+	if a.uiRev != nil && a.window != nil {
+		a.syncSignals()
+		a.uiRev.Update(func(v uint64) uint64 { return v + 1 })
+	}
 	if a.requestFrame != nil {
 		a.requestFrame()
 		return

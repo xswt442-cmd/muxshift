@@ -223,6 +223,7 @@ func main() {
 				if err := s.sync.tick(time.Now()); err != nil {
 					log.Printf("sync clock: %v", err)
 				}
+				s.bumpClock()
 			}
 		})
 	})

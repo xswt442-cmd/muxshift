@@ -5,11 +5,12 @@ import (
 	"fmt"
 	"net/url"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/xswt442-cmd/muxshift/core"
 )
 
-func (a *appState) sourceMediaControls(c *ui.Context, it *item) {
+func (a *appState) sourceMediaControls(it *item) {
 	if a.selected != itemKey(it) || it.player == nil || !a.isStageMember(it) {
 		if it.mediaMenu || it.mediaLoading {
 			it.closeMediaMenu()
@@ -17,56 +18,83 @@ func (a *appState) sourceMediaControls(c *ui.Context, it *item) {
 		return
 	}
 	key := string(itemKey(it))
-	ui.Row(c).Gap(spaceXs).AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
 		available := a.canReplaceSourceMedia(it)
-		refresh := ui.Button(c.Key("media-refresh-"+key), a.tr("Refresh source", "刷新此来源")).Height(24)
+		refresh := ui.Button(a.tr("Refresh source", "刷新此来源")).Key("media-refresh-" + key).Style(s.Height(24))
 		if !available {
 			refresh = refresh.Disabled(true)
 		}
-		if refresh.Clicked() {
+		refresh.OnClick(func() {
 			a.replaceSourceMedia(it, it.uri)
-		}
-		if it.playlistMaster != "" {
-			quality := ui.Button(c.Key("media-quality-"+key), a.tr("Quality", "清晰度")).Height(24)
+		})
+		ui.Show(func() bool {
+			a.uiRev.Get()
+			return it.playlistMaster != ""
+		}, func() {
+			menuOpenSig := ui.NewSignal(it.mediaMenu)
+			ui.Effect(func() {
+				open := menuOpenSig.Get()
+				if !open && it.mediaMenu {
+					it.mediaMenu = false
+					if it.mediaLoading {
+						it.closeMediaMenu()
+					}
+				}
+			})
+			quality := ui.Button(a.tr("Quality", "清晰度")).Key("media-quality-" + key).Style(s.Height(24))
 			if !available {
 				quality = quality.Disabled(true)
 			}
-			if quality.Clicked() {
+			quality.OnClick(func() {
 				it.mediaMenu = !it.mediaMenu
+				menuOpenSig.Set(it.mediaMenu)
 				if it.mediaMenu {
 					a.loadSourceQualities(it)
 				}
-			}
-			ui.PopoverBase(c, quality, &it.mediaMenu, func(panel ui.Element) {
-				panel.Width(200).MaxHeight(220).Padding(spaceSm).Gap(spaceXs).
-					Background(colorPanel2).Border(1, colorLine).Radius(radiusMd).
-					Children(func() {
-						ui.Scroll(c).WidthPercent(100).MaxHeight(200).Children(func() {
-							a.sourceQualityOptions(c, it, key)
+			})
+			ui.PopoverBase(quality, menuOpenSig, func(panel ui.Element) {
+				panel.Style(
+					s.Width(200), s.MaxHeight(220), s.Padding(spaceSm), s.Gap(spaceXs),
+					s.Background(colorPanel2), s.BorderWidth(1), s.BorderColor(colorLine), s.Radius(radiusMd),
+				).Children(func() {
+					ui.ScrollView().Style(s.Width(s.Percent(100)), s.MaxHeight(200)).Children(func() {
+						ui.Dynamic(func() {
+							a.uiRev.Get()
+							a.sourceQualityOptions(it, key)
 						})
 					})
+				})
 			})
-			if !it.mediaMenu && it.mediaLoading {
-				it.closeMediaMenu()
-			}
-		}
+		})
 	})
-	if it.handover != nil && it.handover.retainState {
-		ui.Text(c, a.tr("Opening this source…", "正在打开这一路…")).FontSize(textMicro).TextColor(colorTextDim)
-	}
-	if it.mediaReplaceErr != nil {
-		ui.Text(c, a.tr("Could not replace this source. Try refreshing it again.", "无法替换此来源，可再次刷新。")).
-			FontSize(textMicro).TextColor(colorWarn).Wrap().Tooltip(it.mediaReplaceErr.Error())
-	}
+	ui.Show(func() bool {
+		a.uiRev.Get()
+		return it.handover != nil && it.handover.retainState
+	}, func() {
+		ui.Text(a.tr("Opening this source…", "正在打开这一路…")).Style(s.FontSize(textMicro), s.TextColor(colorTextDim))
+	})
+	ui.Show(func() bool {
+		a.uiRev.Get()
+		return it.mediaReplaceErr != nil
+	}, func() {
+		ui.Text(a.tr("Could not replace this source. Try refreshing it again.", "无法替换此来源，可再次刷新。")).
+			Style(s.FontSize(textMicro), s.TextColor(colorWarn)).Tooltip(func() string {
+			a.uiRev.Get()
+			if it.mediaReplaceErr != nil {
+				return it.mediaReplaceErr.Error()
+			}
+			return ""
+		})
+	})
 }
 
-func (a *appState) sourceQualityOptions(c *ui.Context, it *item, key string) {
+func (a *appState) sourceQualityOptions(it *item, key string) {
 	if it.mediaLoading {
-		ui.Text(c, a.tr("Reading available quality levels…", "正在读取清晰度…")).FontSize(textMicro)
+		ui.Text(a.tr("Reading available quality levels…", "正在读取清晰度…")).Style(s.FontSize(textMicro))
 		return
 	}
 	if it.mediaError != "" {
-		ui.Text(c, it.mediaError).FontSize(textMicro).TextColor(colorTextDim).Wrap()
+		ui.Text(it.mediaError).Style(s.FontSize(textMicro), s.TextColor(colorTextDim))
 	}
 	current := currentQuality(it.uri, it.mediaChoices)
 	for i, variant := range it.mediaChoices {
@@ -75,16 +103,18 @@ func (a *appState) sourceQualityOptions(c *ui.Context, it *item, key string) {
 			label = fmt.Sprintf("%dp · %s", variant.height, label)
 		}
 		active := i == current
-		button := ui.Button(c.Key("media-variant-"+key+"-"+itoa(i)), label).Height(24)
+		attrs := []s.Attr{s.Height(24)}
 		if active {
-			button = button.Background(colorSelected).TextColor(colorSelectedText)
+			attrs = append(attrs, s.Background(colorSelected), s.TextColor(colorSelectedText))
 		}
+		button := ui.Button(label).Key("media-variant-" + key + "-" + itoa(i)).Style(attrs...)
 		if active || !a.canReplaceSourceMedia(it) {
 			button = button.Disabled(true)
 		}
-		if button.Clicked() {
-			a.replaceSourceMedia(it, variant.address)
-		}
+		v := variant
+		button.OnClick(func() {
+			a.replaceSourceMedia(it, v.address)
+		})
 	}
 }
 

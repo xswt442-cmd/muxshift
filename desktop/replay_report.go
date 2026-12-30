@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	"github.com/xswt442-cmd/muxshift/core"
 )
 
@@ -213,7 +213,7 @@ func (a *appState) replayPhaseName(phase replayPhase) string {
 
 // noticeColor keeps a committed account readable and everything else visibly
 // provisional.
-func noticeColor(phase replayPhase) ui.Color {
+func noticeColor(phase replayPhase) s.Color {
 	switch phase {
 	case replayCommitted:
 		return colorGood

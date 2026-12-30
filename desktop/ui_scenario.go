@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/xswt442-cmd/muxshift/core"
 )
@@ -198,18 +199,24 @@ func (p *canvasProbe) report() string {
 }
 
 // view draws nothing but the two rectangles.
-func (p *canvasProbe) view(c *ui.Context) {
+func (p *canvasProbe) view() {
+	c := ui.Current()
 	c.SetTheme(muxshiftTheme())
-	ui.Column(c).Fill().Background(colorBg).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(colorBg)).Children(func() {
 		for i, player := range p.players {
 			if player == nil || i >= len(canvasRects) {
 				continue
 			}
 			rect := canvasRects[i]
-			ui.Video(c, player).Absolute().
-				LeftPercent(rect.left).TopPercent(rect.top).
-				WidthPercent(rect.width).HeightPercent(rect.height).
-				Fit(ui.Contain)
+			ui.Video(player).
+				Fit(ui.Contain).Style(style.Position(style.Absolute), style.Left(style.Percent(
+				rect.left)), style.Top(style.Percent(
+				rect.top)), style.Width(style.Percent(
+
+				rect.width)), style.Height(style.Percent(
+
+				rect.height)))
+
 		}
 	})
 }
@@ -2594,7 +2601,10 @@ func runWorkspaces(window *mygo.Window, a *appState, dir string) {
 		time.Sleep(3 * time.Second)
 		step(window, a, dir, scenario, "1-stage.png", "the stage page on open", nil)
 
-		mygoRunOnMain(func() { a.workspace = workspaceSources; window.Invalidate() })
+		mygoRunOnMain(func() {
+			a.workspace = workspaceSources
+			window.Invalidate()
+		})
 		time.Sleep(600 * time.Millisecond)
 		step(window, a, dir, scenario, "2-sources.png", "the sources page", nil)
 

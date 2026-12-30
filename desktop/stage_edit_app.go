@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/xswt442-cmd/muxshift/core"
 )
@@ -216,36 +217,26 @@ type stagePlacement struct {
 // stageEditing draws the handles and frames of the edit mode above the
 // pictures. The pictures themselves stay interactive-free so the stage hears
 // clicks; this layer is what turns a press into a selection or a drag.
-func (a *appState) stageEditing(c *ui.Context, geometry []stagePlacement, sizeW, sizeH float32) {
+func (a *appState) stageEditing(geometry []stagePlacement, sizeW, sizeH float32) {
 	if sizeW < 1 || sizeH < 1 {
 		return
 	}
-	// A press is held by exactly one element; if none of them reports being
-	// held this frame, the gesture is over. There is no release callback in
-	// the frame model, so the press state itself is the signal.
-	a.drag.held = false
 	editing := a.editMode
 	for i, spot := range geometry {
 		it := spot.item
 		box := spot.box
 		px := boxPixels(box, sizeW, sizeH)
 		selected := a.stageSelected(it)
-		frame := ui.Box(c).Absolute().Left(px.X).Top(px.Y).Width(px.W).Height(px.H).
-			ZIndex(100 + i)
+		attrs := []s.Attr{s.Position(s.Absolute), s.Left(px.X), s.Top(px.Y), s.Width(px.W), s.Height(px.H), s.ZIndex(100 + i)}
 		if editing {
-			// Outside the edit mode the stage stays clean: no frame, no
-			// handles, no tooltip sitting over the picture.
-			frame = frame.Border(1, colorLine)
 			if selected {
-				frame = frame.Border(2, colorAccent)
+				attrs = append(attrs, s.BorderWidth(2), s.BorderColor(colorAccent))
+			} else {
+				attrs = append(attrs, s.BorderWidth(1), s.BorderColor(colorLine))
 			}
 		}
-		frame = frame.Children(func() {
-			if it.player == nil || !it.shown {
-				return
-			}
-			c.Key("stage-shot-" + string(it.source.ID))
-		})
+		frame := ui.Box().Key("stage-shot-" + string(it.source.ID)).Style(attrs...)
+		_ = frame
 		if !selected || !editing {
 			continue
 		}
@@ -254,40 +245,40 @@ func (a *appState) stageEditing(c *ui.Context, geometry []stagePlacement, sizeW,
 			kind := h
 			hx, hy := box.handlePoint(kind)
 			hpx := handleBox(hx*sizeW, hy*sizeH)
-			handle := ui.Box(c).Absolute().Left(hpx.X).Top(hpx.Y).Width(hpx.W).Height(hpx.H).
-				ZIndex(200 + i).Background(colorAccent).Radius(radiusSm)
-			c.Key("stage-handle-" + string(it.source.ID) + "-" + kind.String())
+			bg := colorAccent
 			if locked {
-				handle = handle.Background(colorDim)
+				bg = colorDim
 			}
-			// The handle is drawn where the press is tested; it takes no input
-			// of its own, so a click that lands a pixel beside it still works.
-			handle = handle.IgnoreInput(true)
+			ui.Box().Key("stage-handle-"+string(it.source.ID)+"-"+kind.String()).
+				Style(s.Position(s.Absolute), s.Left(hpx.X), s.Top(hpx.Y), s.Width(hpx.W), s.Height(hpx.H), s.ZIndex(200+i), s.Background(bg), s.Radius(radiusSm)).
+				IgnoreInput(true)
 		}
 		if locked {
-			ui.Box(c).Absolute().Left(px.X).Top(px.Y + 6).Width(px.W).Height(18).
-				ZIndex(300 + i).Children(func() {
-				ui.Text(c, a.tr("Locked", "已锁定")).FontSize(textMicro).TextColor(colorTextDim).Center()
+			ui.Box().Style(s.Position(s.Absolute), s.Left(px.X), s.Top(px.Y+6), s.Width(px.W), s.Height(18), s.ZIndex(300+i)).Children(func() {
+				ui.Text(a.tr("Locked", "已锁定")).Style(s.FontSize(textMicro), s.TextColor(colorTextDim), s.Align(s.Center), s.Justify(s.Center))
 			})
 		}
 	}
-	// One transparent layer over the whole stage carries the pointer: a press
-	// selects the picture under it, a drag moves or resizes that picture, and
-	// the picture elements themselves stay free of input. A gesture that
-	// starts inside a picture but leaves its rectangle must keep moving it,
-	// which is why the layer, not the picture, owns the press.
-	c.Key("stage-input")
-	input := ui.Box(c).Absolute().Left(0).Top(0).Width(sizeW).Height(sizeH).ZIndex(150)
-	mx, my, onStage := input.PointerPosition()
-	if onStage {
-		a.hoverX, a.hoverY = mx/sizeW, my/sizeH
+	input := ui.Box().Key("stage-input").Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(sizeW), s.Height(sizeH), s.ZIndex(150))
+	var lastX, lastY float32
+	input.OnPointerMove(func(x, y float32) {
+		a.hoverX, a.hoverY = x/sizeW, y/sizeH
 		a.hoverKnown = true
-	}
-	if input.Pressed() && onStage && a.hoverKnown {
-		a.drag.held = true
-		// Pressed() stays true for as long as the pointer is down, so the
-		// gesture is started once, not once per frame.
-		if !a.drag.active {
+	})
+	input.OnPointer(func(e ui.PointerEvent) {
+		switch e.Kind {
+		case ui.PointerPress:
+			a.hoverX, a.hoverY = e.X/sizeW, e.Y/sizeH
+			a.hoverKnown = true
+			if e.Clicks == 2 {
+				a.enterViewing(viewFullscreen, a.windowRef())
+				return
+			}
+			if e.Button != 0 {
+				return
+			}
+			lastX, lastY = e.X, e.Y
+			a.drag.held = true
 			spot, ok := stagePressTarget(geometry, a.selected, editing && !a.stageLocked(a.selected), a.hoverX, a.hoverY)
 			if ok {
 				a.selectFromStage(spot.item)
@@ -296,36 +287,27 @@ func (a *appState) stageEditing(c *ui.Context, geometry []stagePlacement, sizeW,
 				if editing {
 					kind = spot.box.handleAt(a.hoverX, a.hoverY)
 				}
-				a.drag = dragState{active: true, id: spot.item.source.ID, handle: kind,
+				a.drag = dragState{active: true, held: true, id: spot.item.source.ID, handle: kind,
 					box: spot.box, stageW: sizeW, stageH: sizeH}
 			}
-		}
-	}
-	if input.DoubleClicked() {
-		a.enterViewing(viewFullscreen, a.windowRef())
-	}
-	if dx, dy, dragging := input.Dragged(); dragging && editing && a.drag.active {
-		// The engine reports the movement of this frame, not the total since
-		// the press, so it is applied as it arrives.
-		if it := a.find(a.drag.id); it != nil && (dx != 0 || dy != 0) {
-			a.dragByIn(it, a.drag.handle, dx/sizeW, dy/sizeH, sizeW, sizeH)
-		}
-	}
-	// A press that brings neither a move nor a new press is over, but one
-	// quiet frame is not enough: the pointer can rest for a frame mid-drag.
-	if a.drag.held {
-		a.drag.idle = 0
-	} else if a.drag.active {
-		a.drag.idle++
-		if a.drag.idle >= 3 {
+		case ui.PointerMove:
+			if !a.drag.held || !editing || !a.drag.active {
+				return
+			}
+			dx, dy := e.X-lastX, e.Y-lastY
+			lastX, lastY = e.X, e.Y
+			if it := a.find(a.drag.id); it != nil && (dx != 0 || dy != 0) {
+				a.dragByIn(it, a.drag.handle, dx/sizeW, dy/sizeH, sizeW, sizeH)
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			a.drag.held = false
 			a.drag.active = false
-			a.drag.idle = 0
 		}
-	}
+	})
 	if a.editNote != "" {
-		ui.Box(c).Absolute().Left(8).Top(sizeH - 26).Width(max32(200, sizeW-16)).ZIndex(400).
+		ui.Box().Style(s.Position(s.Absolute), s.Left(8), s.Top(sizeH-26), s.Width(max32(200, sizeW-16)), s.ZIndex(400)).
 			Children(func() {
-				ui.Text(c, a.editNote).FontSize(textMicro).TextColor(colorTextDim).SingleLine()
+				ui.Text(a.editNote).Style(s.FontSize(textMicro), s.TextColor(colorTextDim), s.SingleLine(true))
 			})
 	}
 }
@@ -565,15 +547,15 @@ func (a *appState) nudgeSelected(dx, dy float32) {
 // editControls is the picture tab's stage section: four numbers, the lock,
 // fit and reset commands, and the stacking order. A picture can also be moved
 // and resized by dragging it on the stage; the numbers are the precise path.
-func (a *appState) editControls(c *ui.Context, it *item) {
+func (a *appState) editControls(it *item) {
 	box, ok := a.stageBoxOf(it)
 	if !ok {
-		ui.Text(c, a.tr("This source is off the stage.", "这个来源不在舞台上。")).
-			FontSize(textSmall).TextColor(colorDim).Wrap()
-		if ui.Button(c.Key("box-put"), a.tr("Put it on the stage", "放到舞台上")).
-			Height(a.controlHeight()).Clicked() {
+		ui.Text(a.tr("This source is off the stage.", "这个来源不在舞台上。")).
+			Style(s.FontSize(textSmall), s.TextColor(colorDim))
+		ui.Button(a.tr("Put it on the stage", "放到舞台上")).Key("box-put").
+			Style(s.Height(a.controlHeight())).OnClick(func() {
 			a.selectVideo(it)
-		}
+		})
 		return
 	}
 	if a.boxFields.forSource != it.source.ID || !a.boxFields.loaded {
@@ -585,11 +567,11 @@ func (a *appState) editControls(c *ui.Context, it *item) {
 		a.boxFields.y != fmt.Sprintf("%.2f", box.Y) ||
 		a.boxFields.w != fmt.Sprintf("%.2f", box.W) ||
 		a.boxFields.h != fmt.Sprintf("%.2f", box.H)
-	ui.Row(c).WidthPercent(100).AlignItems(ui.Center).Gap(spaceSm).Children(func() {
-		ui.Text(c, a.tr("Position", "位置与大小")).FontSize(textMicro).TextColor(colorDim)
-		ui.Box(c).Grow(1)
+	ui.Row().Style(s.Width(s.Percent(100)), s.Align(s.Center), s.Gap(spaceSm)).Children(func() {
+		ui.Text(a.tr("Position", "位置与大小")).Style(s.FontSize(textMicro), s.TextColor(colorDim))
+		ui.Box().Style(s.Grow(1))
 		if dirty {
-			ui.Text(c, a.tr("not applied", "未应用")).FontSize(textMicro).TextColor(colorWarn)
+			ui.Text(a.tr("not applied", "未应用")).Style(s.FontSize(textMicro), s.TextColor(colorWarn))
 		}
 	})
 	fields := []struct {
@@ -602,71 +584,71 @@ func (a *appState) editControls(c *ui.Context, it *item) {
 		{"box-w", "W", &a.boxFields.w},
 		{"box-h", "H", &a.boxFields.h},
 	}
-	// Two rows of two. The label sits above the field, so a narrow column
-	// never squeezes the number into an ellipsis.
 	for row := 0; row < len(fields); row += 2 {
-		ui.Row(c).Gap(spaceSm).WidthPercent(100).Children(func() {
+		ui.Row().Style(s.Gap(spaceSm), s.Width(s.Percent(100))).Children(func() {
 			for _, field := range fields[row : row+2] {
-				ui.Column(c).Gap(2).Grow(1).Children(func() {
-					ui.Text(c, field.label).FontSize(textMicro).TextColor(colorDim)
-					c.Key(field.key)
-					ui.TextInput(c, field.value).Height(a.controlHeight() - 6)
+				f := field
+				sig := ui.NewSignal(*f.value)
+				ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
+					ui.Text(f.label).Style(s.FontSize(textMicro), s.TextColor(colorDim))
+					ui.TextInput(sig).Key(f.key).Style(s.Height(func() s.Length { a.uiRev.Get(); return s.Px(a.controlHeight() - 6) })).
+						OnChange(func() { *f.value = sig.Peek() })
 				})
 			}
 		})
 	}
-	ui.Row(c).Gap(spaceXs).WidthPercent(100).Children(func() {
-		apply := ui.Button(c.Key("box-apply"), a.tr("Apply", "应用")).Height(a.controlHeight() - 6)
+	ui.Row().Style(s.Gap(spaceXs), s.Width(s.Percent(100))).Children(func() {
+		apply := ui.Button(a.tr("Apply", "应用")).Key("box-apply").Style(s.Height(a.controlHeight() - 6))
 		if !dirty {
 			apply.Disabled(true)
 		}
-		if apply.Clicked() {
+		apply.OnClick(func() {
 			a.applyBoxFields(it)
-		}
-		if ui.Button(c.Key("box-fit"), a.tr("Fit", "适应")).Height(a.controlHeight() - 6).Clicked() {
+		})
+		ui.Button(a.tr("Fit", "适应")).Key("box-fit").Style(s.Height(a.controlHeight() - 6)).OnClick(func() {
 			a.fitStage(it.source.ID)
 			a.reloadBoxFields(it)
-		}
-		if ui.Button(c.Key("box-reset"), a.tr("Reset", "重置")).Height(a.controlHeight() - 6).Clicked() {
+		})
+		ui.Button(a.tr("Reset", "重置")).Key("box-reset").Style(s.Height(a.controlHeight() - 6)).OnClick(func() {
 			a.forgetBox(it.source.ID)
 			a.reloadBoxFields(it)
-		}
+		})
 	})
-	ui.Row(c).Wrap().Gap(spaceXs).Padding(spaceXs, 0).Children(func() {
+	ui.Row().Style(s.Wrap(true), s.Gap(spaceXs), s.Padding(spaceXs, 0)).Children(func() {
 		ratio := a.tr("Keep ratio", "锁定比例")
 		if a.freeRatio {
 			ratio = a.tr("Any ratio", "自由比例")
 		}
-		if ui.Button(c.Key("box-ratio"), ratio).Height(24).Padding(0, spaceXs).
-			Tooltip(a.tr("drag a corner to resize", "拖角可以改大小")).Clicked() {
+		ui.Button(ratio).Key("box-ratio").Style(s.Height(24), s.Padding(0, spaceXs)).
+			Tooltip(a.tr("drag a corner to resize", "拖角可以改大小")).OnClick(func() {
 			a.freeRatio = !a.freeRatio
-		}
+		})
 		lock := a.tr("Lock", "锁定")
 		if a.stageLocked(it.source.ID) {
 			lock = a.tr("Unlock", "解锁")
 		}
-		if ui.Button(c.Key("box-lock"), lock).Height(24).Padding(0, spaceXs).Clicked() {
+		ui.Button(lock).Key("box-lock").Style(s.Height(24), s.Padding(0, spaceXs)).OnClick(func() {
 			a.toggleStageLock(it.source.ID)
-		}
+		})
 		front := a.tr("Front", "置顶")
 		forward := a.tr("Up", "上移")
 		backward := a.tr("Down", "下移")
 		back := a.tr("Back", "置底")
-		if ui.Button(c.Key("layer-front"), front).Height(24).Padding(0, spaceXs).Clicked() {
+		ui.Button(front).Key("layer-front").Style(s.Height(24), s.Padding(0, spaceXs)).OnClick(func() {
 			a.raiseStage(it.source.ID, true)
-		}
-		if ui.Button(c.Key("layer-forward"), forward).Height(24).Padding(0, spaceXs).Clicked() {
+		})
+		ui.Button(forward).Key("layer-forward").Style(s.Height(24), s.Padding(0, spaceXs)).OnClick(func() {
 			a.raiseStage(it.source.ID, false)
-		}
-		if ui.Button(c.Key("layer-backward"), backward).Height(24).Padding(0, spaceXs).Clicked() {
+		})
+		ui.Button(backward).Key("layer-backward").Style(s.Height(24), s.Padding(0, spaceXs)).OnClick(func() {
 			a.lowerStage(it.source.ID, false)
-		}
-		if ui.Button(c.Key("layer-back"), back).Height(24).Padding(0, spaceXs).Clicked() {
+		})
+		ui.Button(back).Key("layer-back").Style(s.Height(24), s.Padding(0, spaceXs)).OnClick(func() {
 			a.lowerStage(it.source.ID, true)
-		}
+		})
 	})
 	if a.boxFields.note != "" {
-		ui.Text(c, a.boxFields.note).FontSize(textMicro).TextColor(colorBad).Wrap()
+		ui.Text(a.boxFields.note).Style(s.FontSize(textMicro), s.TextColor(colorBad))
 	}
 }
 

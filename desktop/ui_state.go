@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -242,70 +243,80 @@ func clamp01(v float64) float64 {
 // inspectorSeek is the replay-seek block in the time tab. It keeps the window
 // caption and the input; the three paragraphs that used to sit under it moved
 // to the help page.
-func (a *appState) inspectorSeek(c *ui.Context) {
+func (a *appState) inspectorSeek() {
 	start, end, err := a.replayWindowForEntry()
 	if err != nil {
-		ui.Box(c).Height(1).WidthPercent(100).Background(colorLine)
-		a.detailRow(c, a.tr("Replay seek", "回放定位"), err.Error())
+		ui.Box().Style(s.Height(1), s.Width(s.Percent(100)), s.Background(colorLine))
+		a.detailRow(a.tr("Replay seek", "回放定位"), err.Error())
 		return
 	}
 	a.seekMu.Lock()
 	busy := a.seek != nil
 	a.seekMu.Unlock()
-	ui.Box(c).Height(1).WidthPercent(100).Background(colorLine)
-	ui.Text(c, a.tr("Window ", "窗口 ")+formatEvent(start)+".."+formatEvent(end)).FontSize(textMicro).TextColor(colorDim).Wrap().SingleLine()
-	ui.Row(c).Gap(spaceSm).AlignItems(ui.Center).WidthPercent(100).Children(func() {
-		c.Key("seek-seconds")
-		ui.TextInput(c, &a.seekText).Grow(1).Height(a.controlHeight() - 4).
-			Placeholder(a.tr("seconds into this window", "窗口内的秒数"))
+	ui.Box().Style(s.Height(1), s.Width(s.Percent(100)), s.Background(colorLine))
+	ui.Text(a.tr("Window ", "窗口 ")+formatEvent(start)+".."+formatEvent(end)).Style(s.FontSize(textMicro), s.TextColor(colorDim), s.SingleLine(true))
+	ui.Row().Style(s.Gap(spaceSm), s.Align(s.Center), s.Width(s.Percent(100))).Children(func() {
+		ui.TextInput(a.seekTextSig).
+			Placeholder(a.tr("seconds into this window", "窗口内的秒数")).
+			Key("seek-seconds").
+			Style(s.Grow(1), s.Height(func() s.Length { a.uiRev.Get(); return s.Px(a.controlHeight() - 4) })).
+			OnChange(func() { a.seekText = a.seekTextSig.Peek() })
+
 		label := a.tr("Seek", "定位")
 		if busy {
 			label = a.tr("Preparing…", "准备中…")
 		}
-		button := ui.Button(c.Key("seek-start"), label).Width(96).Height(a.controlHeight() - 4)
+		button := ui.Button(label).Key("seek-start").Style(s.Width(96), s.Height(func() s.Length { a.uiRev.Get(); return s.Px(a.controlHeight() - 4) }))
 		if busy {
 			button.Disabled(true).Tooltip(a.tr("a replay seek is already being prepared", "已经在准备一次回放定位"))
 		}
-		if button.Clicked() {
+		button.OnClick(func() {
+			a.seekText = a.seekTextSig.Peek()
 			a.seekNote = a.requestReplaySeek()
-		}
+			a.invalidate()
+		})
 	})
-	if a.seekNote != "" {
-		ui.Text(c, a.seekNote).FontSize(textMicro).TextColor(colorDim).Wrap()
-	}
+	ui.Show(func() bool {
+		a.uiRev.Get()
+		return a.seekNote != ""
+	}, func() {
+		ui.Text(func() string { a.uiRev.Get(); return a.seekNote }).Style(s.FontSize(textMicro), s.TextColor(colorDim))
+	})
 }
 
 // inspectorAccount shows the replay notice lines, which are data with a tone.
-func (a *appState) inspectorAccount(c *ui.Context) {
+func (a *appState) inspectorAccount() {
 	lines := a.noticeLines()
 	if len(lines) == 0 {
 		return
 	}
 	tone := noticeColor(a.lastPhase())
-	ui.Box(c).Height(1).WidthPercent(100).Background(colorLine)
-	ui.Text(c, a.tr("Replay", "回放")).FontSize(textMicro).TextColor(colorDim)
+	ui.Box().Style(s.Height(1), s.Width(s.Percent(100)), s.Background(colorLine))
+	ui.Text(a.tr("Replay", "回放")).Style(s.FontSize(textMicro), s.TextColor(colorDim))
 	for index, line := range lines {
-		text := ui.Text(c, line).FontSize(textSmall).TextColor(tone).Wrap()
+		attrs := []s.Attr{s.FontSize(textSmall), s.TextColor(tone)}
 		if index == 0 {
-			text.FontFeatures("tnum")
+			attrs = append(attrs, s.FontFeatures("tnum"))
 		}
+		ui.Text(line).Style(attrs...)
 	}
 }
 
 // inspectorAlign shows the aligner's last answer.
-func (a *appState) inspectorAlign(c *ui.Context) {
+func (a *appState) inspectorAlign() {
 	lines := a.alignLines()
 	if len(lines) == 0 {
 		return
 	}
 	tone := alignTone(a.alignState())
-	ui.Box(c).Height(1).WidthPercent(100).Background(colorLine)
-	ui.Text(c, a.tr("Align", "对齐")).FontSize(textMicro).TextColor(colorDim)
+	ui.Box().Style(s.Height(1), s.Width(s.Percent(100)), s.Background(colorLine))
+	ui.Text(a.tr("Align", "对齐")).Style(s.FontSize(textMicro), s.TextColor(colorDim))
 	for index, line := range lines {
-		text := ui.Text(c, line).FontSize(textSmall).TextColor(tone).Wrap()
+		attrs := []s.Attr{s.FontSize(textSmall), s.TextColor(tone)}
 		if index < 3 {
-			text.FontFeatures("tnum")
+			attrs = append(attrs, s.FontFeatures("tnum"))
 		}
+		ui.Text(line).Style(attrs...)
 	}
 }
 

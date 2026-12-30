@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/xswt442-cmd/muxshift/core"
 )
@@ -53,23 +54,23 @@ func (w workspace) title() string {
 
 // sourcesPage lists every source with the state of the player behind it and the
 // commands that act on that one source.
-func (a *appState) sourcesPage(c *ui.Context) {
-	ui.Column(c).Fill().Grow(1).Gap(spaceSm).Children(func() {
-		a.importRow(c)
-		ui.Text(c, a.tr("Sources", "来源")).FontSize(textSubtitle).TextColor(colorText)
-		ui.Scroll(c).Grow(1).WidthPercent(100).Children(func() {
-			ui.Column(c).WidthPercent(100).Gap(spaceXs).Children(func() {
+func (a *appState) sourcesPage() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.Gap(spaceSm)).Children(func() {
+		a.importRow()
+		ui.Text(a.tr("Sources", "来源")).Style(s.FontSize(textSubtitle), s.TextColor(colorText))
+		ui.ScrollView().Style(s.Grow(1), s.Width(s.Percent(100))).Children(func() {
+			ui.Column().Style(s.Width(s.Percent(100)), s.Gap(spaceXs)).Children(func() {
 				for i, it := range a.items {
-					a.sourceEntry(c, it, i, false)
+					a.sourceEntry(it, i, false)
 				}
 				if len(a.items) == 0 {
-					ui.Column(c).Padding(spaceXl, 0).Gap(spaceSm).Children(func() {
-						ui.Text(c, a.tr("No sources yet", "还没有来源")).
-							FontSize(textSubtitle).TextColor(colorTextDim)
-						if ui.Button(c.Key("empty-add"), a.tr("Add a source", "添加来源")).
-							Width(140).Height(a.controlHeight()).Clicked() {
+					ui.Column().Style(s.Padding(spaceXl, 0), s.Gap(spaceSm)).Children(func() {
+						ui.Text(a.tr("No sources yet", "还没有来源")).
+							Style(s.FontSize(textSubtitle), s.TextColor(colorTextDim))
+						ui.Button(a.tr("Add a source", "添加来源")).Key("empty-add").
+							Style(s.Width(140), s.Height(a.controlHeight())).OnClick(func() {
 							a.openAddSource()
-						}
+						})
 					})
 				}
 			})
@@ -82,22 +83,27 @@ func (a *appState) sourcesPage(c *ui.Context) {
 // typed anything yet is choosing what kind of thing they have. A failed read
 // keeps the address here with a Retry: the source it never added has no card to
 // retry from.
-func (a *appState) importRow(c *ui.Context) {
-	ui.Column(c).WidthPercent(100).Gap(spaceXs).Children(func() {
-		ui.Row(c).Gap(spaceSm).AlignItems(ui.Center).WidthPercent(100).Children(func() {
-			c.Key("import-url")
-			field := a.field(c, &a.importText).Grow(1).
+func (a *appState) importRow() {
+	ui.Column().Style(s.Width(s.Percent(100)), s.Gap(spaceXs)).Children(func() {
+		ui.Row().Style(s.Gap(spaceSm), s.Align(s.Center), s.Width(s.Percent(100))).Children(func() {
+			a.field(a.importTextSig).
 				Placeholder(`https://… .m3u8  or  C:\path\file.mp4`).
-				Description(a.tr("a media address or an absolute file path", "媒体地址或绝对文件路径"))
-			if field.Submitted() && a.importing == "" {
-				result, _ := a.addMediaAddress(a.importText)
-				a.report(result)
-			}
+				OnSubmit(func() {
+					a.importText = a.importTextSig.Peek()
+					if a.importing == "" {
+						result, _ := a.addMediaAddress(a.importText)
+						a.report(result)
+					}
+				}).
+				Key("import-url").
+				Style(a.fieldStyle(s.Grow(1))...).
+				Description(a.tr("a media address or an absolute file path", "媒体地址或绝对文件路径")).
+				OnChange(func() { a.importText = a.importTextSig.Peek() })
 			label := a.tr("Add…", "添加…")
 			if a.importing != "" {
 				label = fmt.Sprintf(a.tr("Reading… %.0fs", "读取中… %.0f 秒"), time.Since(a.importSince).Seconds())
 			}
-			add := a.primaryButton(c, "import-add", label, 96, a.importing == "", func() {
+			add := a.primaryButton("import-add", label, 96, a.importing == "", func() {
 				a.openAddSource()
 			})
 			if a.importing != "" {
@@ -106,35 +112,40 @@ func (a *appState) importRow(c *ui.Context) {
 				add.Tooltip(a.tr("add a file, a media address or a website", "添加文件、媒体地址或网页"))
 			}
 			if a.importing != "" {
-				cancel := a.secondaryButton(c, "import-cancel", a.tr("Cancel", "取消"), 76, true, func() {
+				cancel := a.secondaryButton("import-cancel", a.tr("Cancel", "取消"), 76, true, func() {
 					a.runCommand(command{Kind: commandCancelImport})
 				})
 				cancel.Tooltip(a.tr("stop reading; nothing is added", "停止读取，不会添加") + " " + shortURI(a.importing))
 			}
 		})
-		a.importFailureNotice(c)
+		a.importFailureNotice()
 		if a.reselectSource != "" {
 			if target, _, err := a.itemBySource(a.reselectSource); err == nil {
-				ui.Row(c).Gap(spaceSm).AlignItems(ui.Center).WidthPercent(100).Children(func() {
-					c.Key("reselect-source-" + string(a.reselectSource))
-					field := a.field(c, &a.reselectText).Grow(1).
+				submit := func() {
+					a.reselectText = a.reselectTextSig.Peek()
+					if strings.TrimSpace(a.reselectText) != "" && a.importing == "" {
+						a.submitReselect(a.reselectSource)
+					}
+				}
+				ui.Row().Style(s.Gap(spaceSm), s.Align(s.Center), s.Width(s.Percent(100))).Children(func() {
+					a.field(a.reselectTextSig).
 						Placeholder(`https://… .m3u8  or  C:\path\file.mp4`).
-						Description(a.tr("Choose the address for ", "为此来源选择地址：") + sourceDisplayName(target))
-					submit := field.Submitted()
-					if ui.Button(c.Key("reselect-cancel"), a.tr("Cancel", "取消")).Height(28).Clicked() {
+						OnSubmit(submit).
+						Key("reselect-source-" + string(a.reselectSource)).
+						Style(a.fieldStyle(s.Grow(1))...).
+						Description(a.tr("Choose the address for ", "为此来源选择地址：") + sourceDisplayName(target)).
+						OnChange(func() { a.reselectText = a.reselectTextSig.Peek() })
+					ui.Button(a.tr("Cancel", "取消")).Key("reselect-cancel").Style(s.Height(28)).OnClick(func() {
 						a.reselectSource = ""
 						a.reselectText = ""
 						a.reselectProblem = ""
-					}
-					if ui.Button(c.Key("reselect-apply"), a.tr("Use address", "使用地址")).Height(28).Clicked() {
-						submit = true
-					}
-					if submit && strings.TrimSpace(a.reselectText) != "" && a.importing == "" {
-						a.submitReselect(a.reselectSource)
-					}
+						a.reselectTextSig.Set("")
+						a.invalidate()
+					})
+					ui.Button(a.tr("Use address", "使用地址")).Key("reselect-apply").Style(s.Height(28)).OnClick(submit)
 				})
 				if a.reselectSource != "" && a.reselectProblem != "" {
-					ui.Text(c, a.reselectProblem).FontSize(textMicro).TextColor(colorBad).Wrap()
+					ui.Text(a.reselectProblem).Style(s.FontSize(textMicro), s.TextColor(colorBad))
 				}
 			}
 		}
@@ -152,24 +163,22 @@ func (a *appState) submitReselect(target core.SourceID) {
 	a.reselectProblem = ""
 }
 
-func (a *appState) importFailureNotice(c *ui.Context) {
+func (a *appState) importFailureNotice() {
 	if a.importRetryTarget() == "" {
 		return
 	}
 	title := a.tr("Could not add ", "无法添加 ") + shortURI(a.importFailureURI)
 	detail := a.importFailureErr.Error()
-	ui.Column(c).WidthPercent(100).Padding(spaceXs, spaceSm).Gap(spaceXs).
-		Border(1, colorBad).Radius(radiusMd).Children(func() {
-		ui.Text(c, title).FontSize(textSmall).TextColor(colorBad).SingleLine().Tooltip(title)
-		ui.Text(c, a.importFailureCause(a.importFailureErr)).FontSize(textMicro).
-			TextColor(colorTextDim).SingleLine().Tooltip(detail)
-		ui.Row(c).Gap(spaceXs).Wrap().Children(func() {
-			a.secondaryButton(c, "import-retry", a.tr("Retry", "重试"), 62, true, a.retryImport)
-			a.secondaryButton(c, "import-error-open", a.tr("Details", "详情"), 66, true, func() {
+	ui.Column().Style(s.Width(s.Percent(100)), s.Padding(spaceXs, spaceSm), s.Gap(spaceXs), s.BorderWidth(1), s.BorderColor(colorBad), s.Radius(radiusMd)).Children(func() {
+		ui.Text(title).Style(s.FontSize(textSmall), s.TextColor(colorBad), s.SingleLine(true)).Tooltip(title)
+		ui.Text(a.importFailureCause(a.importFailureErr)).Style(s.FontSize(textMicro), s.TextColor(colorTextDim), s.SingleLine(true)).Tooltip(detail)
+		ui.Row().Style(s.Gap(spaceXs), s.Wrap(true)).Children(func() {
+			a.secondaryButton("import-retry", a.tr("Retry", "重试"), 62, true, a.retryImport)
+			a.secondaryButton("import-error-open", a.tr("Details", "详情"), 66, true, func() {
 				a.lastErr = a.importFailureErr
 				a.errorOpen = true
 			})
-			a.secondaryButton(c, "import-dismiss", a.tr("Dismiss", "关闭提示"), 76, true, func() {
+			a.secondaryButton("import-dismiss", a.tr("Dismiss", "关闭提示"), 76, true, func() {
 				if a.lastErr != nil && a.lastErr.Error() == detail {
 					a.lastErr = nil
 				}
@@ -212,102 +221,98 @@ func (a *appState) sourceFacts(it *item) string {
 	return strings.Join(parts, " · ")
 }
 
-func (a *appState) diagnosticsPage(c *ui.Context) {
+func (a *appState) diagnosticsPage() {
 	snapshot := a.snapshot()
-	ui.Column(c).WidthPercent(100).Padding(spaceSm, spaceMd).Radius(radiusCard).
-		Background(colorPanel).Border(1, colorLineSoft).Gap(0).Children(func() {
-		a.diagSection(c, a.tr("Session", "会话"), func() {
-			ui.Text(c, fmt.Sprintf(a.tr("Session %s · Scene %s · Video %s · %s", "会话 %s · 场景 %s · 视频轨 %s · %s"),
-				snapshot.Name, snapshot.Scene, pictureLine(snapshot.Picture), soundLine(snapshot.Sound))).
-				FontSize(textSmall).TextColor(colorText).FontFeatures("tnum").Wrap()
-			ui.Text(c, fmt.Sprintf(a.tr("Event time %s · Playing %t · Last command %s", "事件时间 %s · 正在播放 %t · 最近命令 %s"),
-				snapshot.Event.Round(100*1e6), snapshot.Playing, snapshot.LastCommand)).
-				FontSize(textSmall).TextColor(colorTextDim)
+	ui.Column().Style(s.Width(s.Percent(100)), s.Padding(spaceSm, spaceMd), s.Radius(radiusCard), s.Background(colorPanel), s.BorderWidth(1), s.BorderColor(colorLineSoft), s.Gap(0)).Children(func() {
+		a.diagSection(a.tr("Session", "会话"), func() {
+			ui.Textf(a.tr("Session %s · Scene %s · Video %s · %s", "会话 %s · 场景 %s · 视频轨 %s · %s"),
+				snapshot.Name, snapshot.Scene, pictureLine(snapshot.Picture), soundLine(snapshot.Sound)).
+				Style(s.FontSize(textSmall), s.TextColor(colorText), s.FontFeatures("tnum"))
+			ui.Textf(a.tr("Event time %s · Playing %t · Last command %s", "事件时间 %s · 正在播放 %t · 最近命令 %s"),
+				snapshot.Event.Round(100*1e6), snapshot.Playing, snapshot.LastCommand).
+				Style(s.FontSize(textSmall), s.TextColor(colorTextDim))
 		})
 		items := make(map[core.SourceID]*item, len(a.items))
 		for _, it := range a.items {
 			items[it.source.ID] = it
 		}
 		for i, source := range snapshot.Sources {
-			a.diagSection(c, fmt.Sprintf("%d · %s", i+1, shortURI(source.URI)), func() {
-				ui.Text(c, fmt.Sprintf(a.tr("%s · Generation %d · Tracks %s · Ready %t · Player %t · Playing %t · %s / %s · Offset %s",
+			a.diagSection(fmt.Sprintf("%d · %s", i+1, shortURI(source.URI)), func() {
+				ui.Textf(a.tr("%s · Generation %d · Tracks %s · Ready %t · Player %t · Playing %t · %s / %s · Offset %s",
 					"%s · 播放器代数 %d · 轨道 %s · 已就绪 %t · 有播放器 %t · 正在播放 %t · %s / %s · 偏移 %s"),
 					source.ID, source.Generation,
 					tracksLine([]core.TrackID{source.Video, source.Audio}), source.Ready,
 					source.Player, source.Playing,
-					source.Position.Round(100*1e6), source.Duration.Round(100*1e6), source.Offset)).
-					FontSize(textSmall).TextColor(colorTextDim).FontFeatures("tnum").Wrap()
-				ui.Text(c, a.sourceFacts(items[source.ID])).FontSize(textMicro).
-					TextColor(colorTextDim).FontFeatures("tnum")
+					source.Position.Round(100*1e6), source.Duration.Round(100*1e6), source.Offset).
+					Style(s.FontSize(textSmall), s.TextColor(colorTextDim), s.FontFeatures("tnum"))
+				ui.Text(a.sourceFacts(items[source.ID])).Style(s.FontSize(textMicro), s.TextColor(colorTextDim), s.FontFeatures("tnum"))
 			})
 		}
 		if snapshot.SeekWallClock != "" {
-			a.diagSection(c, a.tr("Seek", "定位"), func() {
-				ui.Text(c, fmt.Sprintf("seek %s · requested %s · actual %s · residual %s · window %s · at %s (wall clock)",
+			a.diagSection(a.tr("Seek", "定位"), func() {
+				ui.Textf("seek %s · requested %s · actual %s · residual %s · window %s · at %s (wall clock)",
 					snapshot.SeekSource, snapshot.SeekRequested.Round(100*1e6), snapshot.SeekActual.Round(100*1e6),
-					snapshot.SeekResidual.Round(100*1e6), snapshot.SeekWindow, snapshot.SeekWallClock)).
-					FontSize(textSmall).TextColor(colorTextDim).FontFeatures("tnum").Wrap()
+					snapshot.SeekResidual.Round(100*1e6), snapshot.SeekWindow, snapshot.SeekWallClock).
+					Style(s.FontSize(textSmall), s.TextColor(colorTextDim), s.FontFeatures("tnum"))
 			})
 		}
 		if a.syncNote != "" {
-			a.diagSection(c, a.tr("Sync", "同步"), func() {
-				ui.Text(c, a.syncNote).FontSize(textSmall).TextColor(colorTextDim).Wrap()
+			a.diagSection(a.tr("Sync", "同步"), func() {
+				ui.Text(a.syncNote).Style(s.FontSize(textSmall), s.TextColor(colorTextDim))
 			})
 		}
 		// P5: the browser's way in. The code is short-lived on purpose; making a
 		// new one never closes the listener a paired browser already uses.
-		a.diagSection(c, a.tr("Browser handoff", "浏览器接入"), func() {
+		a.diagSection(a.tr("Browser handoff", "浏览器接入"), func() {
 			switch {
 			case a.handoffErr != "":
-				ui.Text(c, a.handoffErr).FontSize(textSmall).TextColor(colorBad).SingleLine()
+				ui.Text(a.handoffErr).Style(s.FontSize(textSmall), s.TextColor(colorBad), s.SingleLine(true))
 			default:
-				ui.Row(c).Gap(spaceXs).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, a.handoff.codeLine()).FontSize(textSmall).TextColor(colorText).
-						FontFeatures("tnum")
-					a.diagButton(c, "handoff-new-code", a.tr("New code", "换一个码"), 104, false, func() {
+				ui.Row().Style(s.Gap(spaceXs), s.Align(s.Center)).Children(func() {
+					ui.Text(a.handoff.codeLine()).Style(s.FontSize(textSmall), s.TextColor(colorText), s.FontFeatures("tnum"))
+					a.diagButton("handoff-new-code", a.tr("New code", "换一个码"), 104, false, func() {
 						if a.handoff != nil && a.handoff.rotate() != "" {
 							log.Printf("handoff: made a new pairing code")
 						}
 					})
 				})
-				ui.Text(c, a.tr("load the unpacked extension in Edge or Chrome, open its popup and pair once with the code above", "在 Edge 或 Chrome 里加载解包扩展，打开弹窗，用上面的码配对一次")).
-					FontSize(textMicro).TextColor(colorTextDim).Wrap()
+				ui.Text(a.tr("load the unpacked extension in Edge or Chrome, open its popup and pair once with the code above", "在 Edge 或 Chrome 里加载解包扩展，打开弹窗，用上面的码配对一次")).
+					Style(s.FontSize(textMicro), s.TextColor(colorTextDim))
 			}
 		})
 		if rows := a.dvrRows(); len(rows) > 0 {
-			a.diagSection(c, a.tr("Replay buffers (live)", "回放缓存（实时）"), func() {
+			a.diagSection(a.tr("Replay buffers (live)", "回放缓存（实时）"), func() {
 				for _, row := range rows {
-					ui.Text(c, row).FontSize(textSmall).TextColor(colorText).FontFeatures("tnum")
+					ui.Text(row).Style(s.FontSize(textSmall), s.TextColor(colorText), s.FontFeatures("tnum"))
 				}
-				ui.Text(c, a.budgetLine()).FontSize(textMicro).TextColor(colorTextDim).Wrap()
-				a.diagButton(c, "dvr-cleanup", a.tr("Forget recordings nothing plays", "清掉没有在播放的录制"), 268, true,
+				ui.Text(a.budgetLine()).Style(s.FontSize(textMicro), s.TextColor(colorTextDim))
+				a.diagButton("dvr-cleanup", a.tr("Forget recordings nothing plays", "清掉没有在播放的录制"), 268, true,
 					func() { a.cleanupDVR() })
 				if a.dvrNote != "" {
-					ui.Text(c, a.tr("last cleanup: ", "上次清理：")+a.dvrNote).FontSize(textMicro).TextColor(colorTextDim)
+					ui.Text(a.tr("last cleanup: ", "上次清理：")+a.dvrNote).Style(s.FontSize(textMicro), s.TextColor(colorTextDim))
 				}
 			})
 		}
-		a.diagSection(c, a.tr("Background work", "后台任务"), func() {
+		a.diagSection(a.tr("Background work", "后台任务"), func() {
 			count, last := a.backgroundFailures()
 			line := fmt.Sprintf("%d failure(s) this run · %s", count, last.line())
 			if count == 0 {
 				line = a.tr("nothing has failed in the background this run", "这次运行没有后台失败")
 			}
-			ui.Text(c, line).FontSize(textSmall).TextColor(colorText).Wrap()
-			ui.Text(c, a.tr("the status bar notice can be dismissed; this count keeps the record", "状态条上的提示可以关掉，这里的计数会保留")).
-				FontSize(textMicro).TextColor(colorTextDim).Wrap()
+			ui.Text(line).Style(s.FontSize(textSmall), s.TextColor(colorText))
+			ui.Text(a.tr("the status bar notice can be dismissed; this count keeps the record", "状态条上的提示可以关掉，这里的计数会保留")).
+				Style(s.FontSize(textMicro), s.TextColor(colorTextDim))
 		})
-		a.diagSection(c, a.tr("Session events", "会话事件"), func() {
+		a.diagSection(a.tr("Session events", "会话事件"), func() {
 			events := a.session.Events()
 			start := 0
 			if len(events) > 12 {
 				start = len(events) - 12
 			}
-			ui.Column(c).WidthPercent(100).Padding(spaceSm, spaceMd).Radius(radiusSm).
-				Background(colorBg).Children(func() {
+			ui.Column().Style(s.Width(s.Percent(100)), s.Padding(spaceSm, spaceMd), s.Radius(radiusSm), s.Background(colorBg)).Children(func() {
 				for _, event := range events[start:] {
-					ui.Text(c, fmt.Sprintf("%3d · %s · %s", event.Seq, event.Kind, event.Object)).
-						FontSize(textMicro).TextColor(colorTextDim).FontFeatures("tnum")
+					ui.Textf("%3d · %s · %s", event.Seq, event.Kind, event.Object).
+						Style(s.FontSize(textMicro), s.TextColor(colorTextDim), s.FontFeatures("tnum"))
 				}
 			})
 		})
@@ -316,23 +321,21 @@ func (a *appState) diagnosticsPage(c *ui.Context) {
 
 // diagButton is the diagnostics page's one secondary action: raised, quiet,
 // and warning-tinted only while the pointer is on a destructive one.
-func (a *appState) diagButton(c *ui.Context, key, label string, width float32, warning bool, onClick func()) ui.Element {
-	button := a.controlFrame(c, key, width)
-	fill, ink := colorPanel2, colorText
-	if button.Pressed() {
-		fill, ink = colorPressed, colorText
-	} else if button.Hovered() {
-		fill = colorHover
-		if warning {
-			ink = colorWarn
-		}
+func (a *appState) diagButton(key, label string, width float32, warning bool, onClick func()) ui.Element {
+	hoverInk := colorText
+	if warning {
+		hoverInk = colorWarn
 	}
-	button = button.Background(fill).TextColor(ink)
+	button := a.controlFrame(key, width,
+		s.Background(colorPanel2), s.TextColor(colorText),
+		s.Hover(s.Background(colorHover), s.TextColor(hoverInk)),
+		s.Pressed(s.Background(colorPressed), s.TextColor(colorText)),
+	)
 	button.Children(func() {
-		ui.Text(c, label).FontSize(textSmall).FontWeight(500).TextColor(ink).SingleLine()
+		ui.Text(label).Style(s.FontSize(textSmall), s.FontWeight(500), s.SingleLine(true))
 	})
-	if button.Clicked() && onClick != nil {
-		onClick()
+	if onClick != nil {
+		button.OnClick(onClick)
 	}
 	return button
 }
@@ -340,12 +343,12 @@ func (a *appState) diagButton(c *ui.Context, key, label string, width float32, w
 // diagSection is one named block inside the diagnostics surface. The page is
 // one continuous Inspector, not a stack of cards: a title, its facts and a
 // single quiet rule.
-func (a *appState) diagSection(c *ui.Context, title string, body func()) {
-	ui.Column(c).WidthPercent(100).Gap(spaceXs).Padding(spaceSm, 0).Children(func() {
-		a.sectionTitle(c, title)
+func (a *appState) diagSection(title string, body func()) {
+	ui.Column().Style(s.Width(s.Percent(100)), s.Gap(spaceXs), s.Padding(spaceSm, 0)).Children(func() {
+		a.sectionTitle(title)
 		body()
 	})
-	ui.Box(c).WidthPercent(100).Height(1).Background(colorLineSoft)
+	ui.Box().Style(s.Width(s.Percent(100)), s.Height(1), s.Background(colorLineSoft))
 }
 
 // pictureLine renders the scene's video tracks for the diagnostics page.

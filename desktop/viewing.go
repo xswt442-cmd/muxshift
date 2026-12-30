@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/lucide"
 )
 
 type viewingMode int8
@@ -289,41 +289,47 @@ func (a *appState) hideControls(tick uint64) {
 
 // viewingView draws a watching mode: the picture filling the window, and the
 // overlay of controls that the workbench would otherwise carry.
-func (a *appState) viewingView(c *ui.Context) {
-	width, height := c.Size()
-	a.lastWidth, a.lastHeight = width, height
-	outer := ui.Box(c).Fill().Background(colorBg)
+func (a *appState) viewingView() {
+	c := ui.Current()
+	sizeReader := c.Size()
+	outer := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(colorBg))
 	outer.Children(func() {
-		ui.Box(c).Fill().Padding(a.space(0, 0)).Children(func() {
-			a.stage(c)
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			a.stage()
 		})
-		// Cinema keeps the window frame and the title bar; it only takes the
-		// workbench chrome away, which is why it draws nothing extra here.
-		//
-		// The status bar is part of that chrome, so a failure that arrives
-		// while watching would otherwise be invisible until the person went
-		// back to editing. The line stays up whatever the overlay's timer
-		// decides: an error is not a control.
-		if a.lastErr != nil {
-			a.viewingError(c)
-		}
-		if a.controlsShown || a.controlsHovered || a.controlsFocused {
-			bar := a.viewingControls(c, width, height)
-			a.controlsHovered = bar.Hovered()
-			// A keyboard user who tabbed onto a button owns the overlay just
-			// as a pointer resting on it does: hiding the control that has
-			// focus would take the focus ring away mid-use.
-			a.controlsFocused = bar.FocusWithin()
-		} else {
-			a.controlsHovered, a.controlsFocused = false, false
+		ui.Show(func() bool {
+			a.uiRev.Get()
+			return a.lastErr != nil
+		}, func() {
+			a.viewingError()
+		})
+		ui.Show(func() bool {
+			a.uiRev.Get()
+			return a.controlsShown || a.controlsHovered || a.controlsFocused
+		}, func() {
+			ui.Dynamic(func() {
+				a.uiRev.Get()
+				sz := sizeReader.Get()
+				a.lastWidth, a.lastHeight = sz.Width, sz.Height
+				bar := a.viewingControls(sz.Width, sz.Height)
+				bar.OnHover(func(in bool) {
+					a.controlsHovered = in
+				})
+				ui.Effect(func() {
+					a.uiRev.Get()
+					a.controlsFocused = bar.FocusWithin()
+				})
+			})
+		})
+	})
+	outer.OnPointerMove(func(x, y float32) {
+		a.notePointer(x, y)
+	})
+	outer.OnPointer(func(e ui.PointerEvent) {
+		if e.Kind == ui.PointerPress && e.Clicks == 2 {
+			a.toggleFullscreen(a.windowRef())
 		}
 	})
-	if x, y, inside := outer.PointerPosition(); inside {
-		a.notePointer(x, y)
-	}
-	if outer.DoubleClicked() {
-		a.toggleFullscreen(a.windowRef())
-	}
 }
 
 // windowRef is the window the state machine drives. It is nil in tests that only
@@ -338,55 +344,50 @@ func (a *appState) windowRef() viewingWindow {
 // viewingError keeps the newest error readable while the workbench is away. It
 // repeats what statusBar says, with the same dismiss, because a viewer who
 // cannot see the failure cannot decide whether to keep watching.
-func (a *appState) viewingError(c *ui.Context) {
-	ui.Row(c).Absolute().Top(a.space(10, 10)).LeftPercent(2).RightPercent(2).
-		Padding(a.space(8, 12)).Radius(radiusMd).
-		Background(colorPanel2).AlignItems(ui.Center).Gap(spaceSm).
-		Children(func() {
-			ui.Icon(c, lucide.AlertTriangle()).Size(16, 16).TextColor(colorBad)
-			ui.Text(c, a.errorShort()).FontSize(textSmall).
-				TextColor(colorText).SingleLine().Grow(1)
-			dismiss := ui.ButtonBase(c.Key("view-dismiss")).Height(24).
-				Padding(0, spaceSm).Radius(radiusMd).AlignItems(ui.Center)
-			fill, ink := ui.Transparent, colorTextDim
-			if dismiss.Pressed() {
-				fill, ink = colorPressed, colorText
-			} else if dismiss.Hovered() {
-				fill, ink = colorHover, colorText
-			}
-			dismiss = dismiss.Background(fill).TextColor(ink)
-			dismiss.Children(func() {
-				ui.Text(c, a.tr("Dismiss", "关闭")).FontSize(textSmall).FontWeight(500).
-					TextColor(ink).SingleLine()
-			})
-			if dismiss.Tooltip(a.tr("hides the message; the log keeps it", "只隐藏这条消息，日志里仍然保留")).
-				Clicked() {
+func (a *appState) viewingError() {
+	ui.Row().Style(
+		s.Position(s.Absolute), s.Top(func() s.Length { a.uiRev.Get(); return s.Px(a.space(10, 10)) }),
+		s.Left(s.Percent(2)), s.Right(s.Percent(2)),
+		s.Padding(a.space(8, 12)), s.Radius(radiusMd), s.Background(colorPanel2),
+		s.Align(s.Center), s.Gap(spaceSm),
+	).Children(func() {
+		ui.Icon(iconAlertTriangle()).Style(s.Width(16), s.Height(16), s.TextColor(colorBad))
+		ui.Text(func() string { a.uiRev.Get(); return a.errorShort() }).Style(s.FontSize(textSmall), s.TextColor(colorText), s.SingleLine(true), s.Grow(1))
+		dismiss := ui.ButtonBase().Key("view-dismiss").Style(
+			s.Height(24), s.Padding(0, spaceSm), s.Radius(radiusMd), s.Align(s.Center),
+			s.Background(s.Transparent), s.TextColor(colorTextDim),
+			s.Hover(s.Background(colorHover), s.TextColor(colorText)),
+			s.Pressed(s.Background(colorPressed), s.TextColor(colorText)),
+		)
+		dismiss.Children(func() {
+			ui.Text(a.tr("Dismiss", "关闭")).Style(s.FontSize(textSmall), s.FontWeight(500), s.SingleLine(true))
+		})
+		dismiss.Tooltip(a.tr("hides the message; the log keeps it", "只隐藏这条消息，日志里仍然保留")).
+			OnClick(func() {
 				a.dismissError()
 				a.showControls()
-			}
-		})
+			})
+	})
 }
 
 // viewingControls is the overlay: the few actions a viewer needs, laid on top of
 // the picture instead of in a row that permanently costs height.
-func (a *appState) viewingControls(c *ui.Context, width, height float32) ui.Element {
-	// A row cannot centre itself, so a wide bar is placed at the middle and
-	// pulled back by half its own width. A compact window is narrower than the
-	// bar, so there the bar stretches between the edges and wraps instead of
-	// pushing its last buttons out of sight.
+func (a *appState) viewingControls(width, height float32) ui.Element {
 	narrow := width < 700
-	bar := ui.Row(c).Absolute().Bottom(a.space(18, 18)).
-		Padding(a.space(6, 6), a.space(10, 14)).Gap(spaceSm).
-		AlignItems(ui.Center).Radius(radiusLg).Border(1, colorLine).
-		Background(colorPanel2).ZIndex(10)
-	if narrow {
-		bar = bar.LeftPercent(2).RightPercent(2).Wrap().Gap(a.space(4, 4))
-	} else {
-		bar = bar.LeftPercent(50).TranslatePercent(-50, 0)
+	attrs := []s.Attr{
+		s.Position(s.Absolute),
+		s.Bottom(func() s.Length { a.uiRev.Get(); return s.Px(a.space(18, 18)) }),
+		s.Padding(a.space(6, 6), a.space(10, 14)),
+		s.Gap(spaceSm), s.Align(s.Center), s.Radius(radiusLg),
+		s.BorderWidth(1), s.BorderColor(colorLine), s.Background(colorPanel2), s.ZIndex(10),
 	}
+	if narrow {
+		attrs = append(attrs, s.Left(s.Percent(2)), s.Right(s.Percent(2)), s.Wrap(true), s.Gap(a.space(4, 4)))
+	} else {
+		attrs = append(attrs, s.Left(s.Percent(50)), s.TranslatePercent(-50, 0))
+	}
+	bar := ui.Row().Style(attrs...)
 	bar.Children(func() {
-		// Tab brought the bar back, so the first button takes the focus ring
-		// that the timer promise keeps in place.
 		first := a.focusControls
 		a.focusControls = false
 		plan, planErr := a.stageTransportPlan()
@@ -395,7 +396,7 @@ func (a *appState) viewingControls(c *ui.Context, width, height float32) ui.Elem
 		}
 		playing := a.playingFor(plan)
 		label := a.transportActionLabel(plan, playing)
-		play := ui.Button(c.Key("view-play"), label).Width(180).Height(a.controlHeight() - 2).
+		play := ui.Button(label).Key("view-play").Style(s.Width(180), s.Height(a.controlHeight()-2)).
 			Tooltip(a.transportActionTooltip(plan))
 		if len(plan.items) == 0 {
 			play = play.Disabled(true)
@@ -403,55 +404,66 @@ func (a *appState) viewingControls(c *ui.Context, width, height float32) ui.Elem
 		if first {
 			play = play.AutoFocus()
 		}
-		if play.Clicked() {
+		play.OnClick(func() {
 			kind := commandPlay
 			if playing {
 				kind = commandPause
 			}
 			a.report(a.runCommand(command{Kind: kind}))
 			a.showControls()
-		}
-		if main := a.firstShown(); main != nil {
-			muted := a.sourceMuted(main)
-			muteText := a.tr("Mute", "静音")
-			if muted {
-				muteText = a.tr("Unmute", "取消静音")
+		})
+		ui.Dynamic(func() {
+			a.uiRev.Get()
+			if main := a.firstShown(); main != nil {
+				muted := a.sourceMuted(main)
+				muteText := a.tr("Mute", "静音")
+				if muted {
+					muteText = a.tr("Unmute", "取消静音")
+				}
+				ui.Button(muteText).Key("view-mute").Style(s.Width(88), s.Height(a.controlHeight()-2)).Disabled(main.audio == "").OnClick(func() {
+					a.report(a.runCommand(command{Kind: commandMute, Source: main.source.ID}))
+					a.showControls()
+				})
 			}
-			if ui.Button(c.Key("view-mute"), muteText).Width(88).
-				Height(a.controlHeight() - 2).Disabled(main.audio == "").Clicked() {
-				a.report(a.runCommand(command{Kind: commandMute, Source: main.source.ID}))
-				a.showControls()
+		})
+		ui.Box().Style(s.Width(1), s.Height(20), s.Background(colorLine), s.Padding(0, a.space(2, 6)))
+		ui.Text(func() string {
+			a.clockRev.Get()
+			a.uiRev.Get()
+			if main := a.firstShown(); main != nil {
+				if entry := a.entryOf(main); entry.Player {
+					return formatEvent(entry.Position)
+				}
 			}
-		}
-		// Group two: where the picture is. A rule and a mode word, so the
-		// transport keys are not mixed in with the window switches.
-		ui.Box(c).Width(1).Height(20).Background(colorLine).Padding(0, a.space(2, 6))
-		if main := a.firstShown(); main != nil {
-			if entry := a.entryOf(main); entry.Player {
-				ui.Text(c, formatEvent(entry.Position)).FontSize(textSmall).
-					TextColor(colorTextDim).FontFeatures("tnum")
+			return ""
+		}).Style(s.FontSize(textSmall), s.TextColor(colorTextDim), s.FontFeatures("tnum"))
+		ui.Box().Style(s.Width(1), s.Height(20), s.Background(colorLine), s.Padding(0, a.space(2, 6)))
+		ui.Show(func() bool {
+			a.uiRev.Get()
+			return a.viewing == viewCompact
+		}, func() {
+			onTop := func() string {
+				a.uiRev.Get()
+				if a.onTop {
+					return a.tr("Pinned", "已置顶")
+				}
+				return a.tr("On top", "置顶")
 			}
-		}
-		ui.Box(c).Width(1).Height(20).Background(colorLine).Padding(0, a.space(2, 6))
-		if a.viewing == viewCompact {
-			onTop := a.tr("On top", "置顶")
-			if a.onTop {
-				onTop = a.tr("Pinned", "已置顶")
-			}
-			if ui.Button(c.Key("view-ontop"), onTop).Width(96).
-				Height(a.controlHeight() - 2).Clicked() {
+			ui.Button(onTop).Key("view-ontop").Style(s.Width(96), s.Height(a.controlHeight()-2)).OnClick(func() {
 				a.toggleOnTop(a.windowRef())
 				a.showControls()
-			}
-		}
-		if a.viewing == viewCinema || a.viewing == viewFullscreen {
-			if ui.Button(c.Key("view-small"), a.tr("Small", "小窗")).Width(72).
-				Height(a.controlHeight() - 2).
+			})
+		})
+		ui.Show(func() bool {
+			a.uiRev.Get()
+			return a.viewing == viewCinema || a.viewing == viewFullscreen
+		}, func() {
+			ui.Button(a.tr("Small", "小窗")).Key("view-small").Style(s.Width(72), s.Height(a.controlHeight()-2)).
 				Tooltip(a.tr("a small window that can stay on top", "一个可以置顶的小窗口")).
-				Clicked() {
-				a.enterViewing(viewCompact, a.windowRef())
-			}
-		}
+				OnClick(func() {
+					a.enterViewing(viewCompact, a.windowRef())
+				})
+		})
 		fullLabel := a.tr("Window full screen", "窗口全屏")
 		backLabel := a.tr("Back to editing", "回到编辑")
 		fullWidth, backWidth := float32(104), float32(124)
@@ -459,42 +471,46 @@ func (a *appState) viewingControls(c *ui.Context, width, height float32) ui.Elem
 			fullLabel, fullWidth = a.tr("Full", "全屏"), 64
 			backLabel, backWidth = a.tr("Back", "返回"), 64
 		}
-		if ui.Button(c.Key("view-full"), fullLabel).Width(fullWidth).
-			Height(a.controlHeight() - 2).
+		ui.Button(fullLabel).Key("view-full").Style(s.Width(fullWidth), s.Height(a.controlHeight()-2)).
 			Tooltip(a.tr("F11 or a double click does the same", "F11 或双击画面也可以")).
-			Clicked() {
-			a.toggleFullscreen(a.windowRef())
-			a.showControls()
-		}
-		if ui.Button(c.Key("view-back"), backLabel).Width(backWidth).
-			Height(a.controlHeight() - 2).
+			OnClick(func() {
+				a.toggleFullscreen(a.windowRef())
+				a.showControls()
+			})
+		ui.Button(backLabel).Key("view-back").Style(s.Width(backWidth), s.Height(a.controlHeight()-2)).
 			Tooltip(a.tr("Esc returns to the workbench", "Esc 回到工作台")).
-			Clicked() {
-			a.leaveViewing(a.windowRef())
-		}
+			OnClick(func() {
+				a.leaveViewing(a.windowRef())
+			})
 	})
 	return bar
 }
 
-// viewingShortcuts are the keys that work while a picture fills the window. The
-// wheel and the buttons cover the rest; Esc always has a way back, so nobody is
-// stuck in full screen.
-func (a *appState) viewingShortcuts(c *ui.Context) {
-	if c.FocusTakesText() {
-		return
+// viewingShortcuts are the keys that work while a picture fills the window.
+func (a *appState) viewingShortcuts() {
+	c := ui.Current()
+	canAct := func() bool {
+		return !a.closed && a.probe == nil && !a.viewing.editing() && !c.FocusTakesText()
 	}
-	c.OnWindowShortcut(0, ui.KeyF11, func() { a.toggleFullscreen(a.windowRef()) })
-	c.OnWindowShortcut(0, ui.KeyEscape, func() {
-		// Esc leaves the full screen for the mode it came from; from any other
-		// watching mode it is the way back to editing, and it never closes
-		// the application.
+	ui.Shortcut(0, ui.KeyF11, func() {
+		if canAct() {
+			a.toggleFullscreen(a.windowRef())
+		}
+	})
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		if !canAct() {
+			return
+		}
 		if a.viewing == viewFullscreen {
 			a.leaveFullscreen(a.windowRef())
 			return
 		}
 		a.leaveViewing(a.windowRef())
 	})
-	c.OnWindowShortcut(0, ui.KeySpace, func() {
+	ui.Shortcut(0, ui.KeySpace, func() {
+		if !canAct() {
+			return
+		}
 		plan, err := a.stageTransportPlan()
 		if err != nil || len(plan.items) == 0 {
 			return
@@ -506,16 +522,20 @@ func (a *appState) viewingShortcuts(c *ui.Context) {
 		a.report(a.runCommand(command{Kind: kind}))
 		a.showControls()
 	})
-	// Tab is how a keyboard user reaches the buttons at all: the bar is not
-	// drawn while hidden, so the first Tab has to bring it back and put the
-	// focus on its first button.
-	c.OnWindowShortcut(0, ui.KeyTab, func() {
+	ui.Shortcut(0, ui.KeyTab, func() {
+		if !canAct() {
+			return
+		}
 		if !a.controlsShown {
 			a.showControls()
 			a.focusControls = true
+			a.invalidate()
 		}
 	})
-	c.OnWindowShortcut(0, ui.KeyM, func() {
+	ui.Shortcut(0, ui.KeyM, func() {
+		if !canAct() {
+			return
+		}
 		it := a.firstShown()
 		if it == nil || it.player == nil || it.audio == "" {
 			return
@@ -523,8 +543,16 @@ func (a *appState) viewingShortcuts(c *ui.Context) {
 		a.report(a.runCommand(command{Kind: commandMute, Source: it.source.ID}))
 		a.showControls()
 	})
-	c.OnWindowShortcut(0, ui.KeyUp, func() { a.stepVolume(0.05) })
-	c.OnWindowShortcut(0, ui.KeyDown, func() { a.stepVolume(-0.05) })
+	ui.Shortcut(0, ui.KeyUp, func() {
+		if canAct() {
+			a.stepVolume(0.05)
+		}
+	})
+	ui.Shortcut(0, ui.KeyDown, func() {
+		if canAct() {
+			a.stepVolume(-0.05)
+		}
+	})
 }
 
 // stepVolume nudges the volume of the picture being watched. The workbench has

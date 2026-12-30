@@ -51,12 +51,12 @@ func TestAlignInvalidatedWhenLinkChangesImplicitReference(t *testing.T) {
 	app, scene, _ := newStoreFixture(t)
 	first := app.items[0]
 	first.persistentID = "first"
-	first.player = &ui.VideoPlayer{}
+	first.player = newStubVideoPlayer(t)
 	first.shown = false
 	if _, err := app.session.SetSceneVideo(scene); err != nil {
 		t.Fatal(err)
 	}
-	second := &item{source: core.Source{ID: "current-ref"}, persistentID: "second", player: &ui.VideoPlayer{}, shown: true}
+	second := &item{source: core.Source{ID: "current-ref"}, persistentID: "second", player: newStubVideoPlayer(t), shown: true}
 	app.items = append(app.items, second)
 	app.sceneMembers = map[core.SceneID]map[string]bool{scene: {second.persistentID: true}}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -72,7 +72,7 @@ func TestAlignInvalidatedWhenLinkChangesImplicitReference(t *testing.T) {
 func TestAlignInvalidatedWhenReplacingSource(t *testing.T) {
 	app, _, _ := newStoreFixture(t)
 	it := app.items[0]
-	app.openPlayerForImport = func(string) (*ui.VideoPlayer, error) { return &ui.VideoPlayer{}, nil }
+	app.openPlayerForImport = func(string) (*ui.VideoPlayer, error) { return newStubVideoPlayer(t), nil }
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.probeRunning, app.probeCancel = true, cancel
@@ -190,7 +190,7 @@ func TestImportLandsInTheStageWhereItStarted(t *testing.T) {
 	openCalls := 0
 	app.openPlayerForImport = func(string) (*ui.VideoPlayer, error) {
 		openCalls++
-		return &ui.VideoPlayer{}, nil
+		return newStubVideoPlayer(t), nil
 	}
 	app.landImport(app.importToken, file, hls.Stream{}, importLocal, false, nil)
 	if len(app.items) != 1 {
@@ -222,7 +222,7 @@ func TestImportAfterTargetStageDeletionReportsCatalogLanding(t *testing.T) {
 	if err := os.WriteFile(file, []byte("fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	app.openPlayerForImport = func(string) (*ui.VideoPlayer, error) { return &ui.VideoPlayer{}, nil }
+	app.openPlayerForImport = func(string) (*ui.VideoPlayer, error) { return newStubVideoPlayer(t), nil }
 	app.landImport(app.importToken, file, hls.Stream{}, importLocal, false, nil)
 	member := len(app.items) == 1 && app.isStageMember(app.items[0])
 	if len(app.items) != 1 || member || app.lastCommand.Message == "" ||

@@ -536,8 +536,8 @@ func TestPlaceholderLayerPreservesPendingOrder(t *testing.T) {
 func TestMovingLoadedLayerPreservesOfflineSlot(t *testing.T) {
 	app, scene, _ := newStoreFixture(t)
 	back := app.items[0]
-	back.player, back.persistentID = &ui.VideoPlayer{}, "back"
-	front := &item{uri: "https://example.test/front", persistentID: "front", player: &ui.VideoPlayer{}, shown: true}
+	back.player, back.persistentID = newStubVideoPlayer(t), "back"
+	front := &item{uri: "https://example.test/front", persistentID: "front", player: newStubVideoPlayer(t), shown: true}
 	if err := app.addDirect(front); err != nil {
 		t.Fatal(err)
 	}

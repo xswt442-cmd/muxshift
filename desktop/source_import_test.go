@@ -155,7 +155,7 @@ func TestALandingAfterTheWindowClosedAddsNothing(t *testing.T) {
 	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	app.openPlayerForImport = func(string) (*ui.VideoPlayer, error) { return &ui.VideoPlayer{}, nil }
+	app.openPlayerForImport = func(string) (*ui.VideoPlayer, error) { return newStubVideoPlayer(t), nil }
 	app.importing = "there.mp4"
 	done := make(chan struct{})
 	app.importDone = done
@@ -238,7 +238,7 @@ func TestASuccessfulImportStillAddsOneSource(t *testing.T) {
 	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	app.openPlayerForImport = func(string) (*ui.VideoPlayer, error) { return &ui.VideoPlayer{}, nil }
+	app.openPlayerForImport = func(string) (*ui.VideoPlayer, error) { return newStubVideoPlayer(t), nil }
 	app.landImport(0, file, hls.Stream{}, importLocal, false, nil)
 
 	if got := len(app.session.Sources()); got != 1 {

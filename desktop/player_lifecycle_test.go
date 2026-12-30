@@ -30,7 +30,7 @@ func TestLifecyclePendingBlocksReloadAndRetry(t *testing.T) {
 			t.Errorf("%v: got %v, want a closing-player refusal", kind, result.Err)
 		}
 	}
-	player := &ui.VideoPlayer{}
+	player := newStubVideoPlayer(t)
 	it.player = player
 	if err := a.ensurePlayer(it); err == nil || !strings.Contains(err.Error(), "still closing") {
 		t.Errorf("ensurePlayer: got %v, want a closing-player refusal", err)
@@ -57,6 +57,16 @@ func TestReplayBlocksReloadAndRetry(t *testing.T) {
 			t.Errorf("%v: got %v, want a replay refusal", kind, result.Err)
 		}
 	}
+}
+
+func newStubVideoPlayer(t *testing.T) *ui.VideoPlayer {
+	t.Helper()
+	p, err := ui.NewVideoPlayer(&lifecycleDecoder{closed: make(chan struct{})})
+	if err != nil {
+		t.Fatalf("new stub video player: %v", err)
+	}
+	t.Cleanup(p.Close)
+	return p
 }
 
 func TestShutdownDrainsQueuedRecordingRelease(t *testing.T) {

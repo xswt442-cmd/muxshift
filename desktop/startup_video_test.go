@@ -16,7 +16,7 @@ func TestCommandLineLandingChoosesFirstSuccessfulVideo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app.openPlayerForImport = func(string) (*ui.VideoPlayer, error) { return &ui.VideoPlayer{}, nil }
+	app.openPlayerForImport = func(string) (*ui.VideoPlayer, error) { return newStubVideoPlayer(t), nil }
 	app.pendingImportOrigin = originCommandLine
 	app.landImport(app.importToken, "failed.m3u8", hls.Stream{}, importProbed, false, errors.New("probe failed"))
 
@@ -61,7 +61,7 @@ func TestOrdinaryImportDoesNotAutoSelectItsVideo(t *testing.T) {
 	if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	app.openPlayerForImport = func(string) (*ui.VideoPlayer, error) { return &ui.VideoPlayer{}, nil }
+	app.openPlayerForImport = func(string) (*ui.VideoPlayer, error) { return newStubVideoPlayer(t), nil }
 	app.pendingImportOrigin = originAdded
 	app.landImport(app.importToken, path, hls.Stream{}, importLocal, false, nil)
 	scene, err := app.session.Scene(app.scene)

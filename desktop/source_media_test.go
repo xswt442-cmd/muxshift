@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 )
 
 func TestLoadSourceQualitiesGenerationRaceDoesNotLeaveBlankMenu(t *testing.T) {
@@ -50,7 +49,7 @@ func TestLoadSourceQualitiesGenerationRaceDoesNotLeaveBlankMenu(t *testing.T) {
 func TestReplaceSourceMediaBlockedDuringReplaySwap(t *testing.T) {
 	app, _, _ := newStoreFixture(t)
 	it := app.items[0]
-	it.player = &ui.VideoPlayer{}
+	it.player = newStubVideoPlayer(t)
 	it.swap = &replaySwap{}
 	if app.canReplaceSourceMedia(it) {
 		t.Fatal("quality replacement is enabled while entering replay")
